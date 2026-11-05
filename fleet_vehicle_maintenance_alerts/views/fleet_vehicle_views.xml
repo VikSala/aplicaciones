@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="fleet_vehicle_view_form_maintenance_alerts" model="ir.ui.view">
+        <field name="name">fleet.vehicle.form.maintenance.alerts</field>
+        <field name="model">fleet.vehicle</field>
+        <field name="inherit_id" ref="fleet.fleet_vehicle_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form//group//field[@name='location']" position="after">
+                <field name="next_itv_date"/>
+                <field name="oil_change_at_odometer"/>
+                <field name="my_alerts_enabled"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
