@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- Comprueba los partes pendientes cada minuto. El bloqueo del portal
+         se aplica por fecha en el servidor, no depende del minuto de ejecución. -->
+    <record id="ir_cron_close_employee_work_reports" model="ir.cron">
+        <field name="name">ÓPTIMA: cierre de partes de trabajo vencidos</field>
+        <field name="model_id" ref="model_employee_work_report"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_close_expired_reports()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="active" eval="True"/>
+    </record>
+</odoo>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_project_task_work_report_page" model="ir.ui.view">
+        <field name="name">project.task.form.optima.work.reports</field>
+        <field name="model">project.task</field>
+        <field name="inherit_id" ref="project.view_task_form2"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Partes de trabajo ÓPTIMA" groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager">
+                    <field name="employee_work_report_ids" readonly="1">
+                        <list string="Partes de trabajo" create="0" delete="0">
+                            <field name="name"/>
+                            <field name="work_date"/>
+                            <field name="order_id"/>
+                            <field name="employee_id"/>
+                            <field name="state"/>
+                            <field name="integration_status"/>
+                            <field name="pdf_attachment_id"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>

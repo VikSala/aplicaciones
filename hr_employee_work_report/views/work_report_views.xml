@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_employee_work_report_list" model="ir.ui.view">
+        <field name="name">employee.work.report.list</field>
+        <field name="model">employee.work.report</field>
+        <field name="arch" type="xml">
+            <list string="Partes de trabajo">
+                <field name="name"/>
+                <field name="work_date"/>
+                <field name="order_id"/>
+                <field name="customer_id"/>
+                <field name="task_id"/>
+                <field name="employee_id"/>
+                <field name="report_type"/>
+                <field name="state"/>
+                <field name="close_status"/>
+                <field name="closed_at" optional="hide"/>
+                <field name="integration_status"/>
+                <field name="pdf_attachment_id" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_employee_work_report_form" model="ir.ui.view">
+        <field name="name">employee.work.report.form</field>
+        <field name="model">employee.work.report</field>
+        <field name="arch" type="xml">
+            <form string="Parte de trabajo">
+                <header>
+                    <button name="action_queue_integration" type="object" string="Procesar PDF y horas"
+                            class="btn-primary" invisible="state != 'closed'"
+                            groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager"
+                            confirm="Se generará el PDF y un parte de horas por operario si no se habían generado. ¿Continuar?"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name" readonly="1"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="order_id"/>
+                            <field name="task_id"/>
+                            <field name="customer_id" readonly="1"/>
+                            <field name="work_date"/>
+                        </group>
+                        <group>
+                            <field name="employee_id"/>
+                            <field name="report_type"/>
+                            <field name="participant_ids" widget="many2many_tags"/>
+                            <field name="state"/>
+                            <field name="portal_created" readonly="1"/>
+                            <field name="close_status" readonly="1"/>
+                            <field name="closed_at" readonly="1"/>
+                            <field name="pdf_attachment_id" readonly="1"/>
+                        </group>
+                    </group>
+                    <group string="Integración PDF y partes de horas">
+                        <group>
+                            <field name="integration_enabled" readonly="1"/>
+                            <field name="integration_status" readonly="1"/>
+                            <field name="integrated_at" readonly="1"/>
+                            <field name="integration_attempts" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="integration_last_attempt_at" readonly="1"/>
+                            <field name="integration_next_retry_at" readonly="1"/>
+                            <field name="integration_error" readonly="1"/>
+                            <field name="reviewed_by_id"/>
+                            <field name="review_date"/>
+                        </group>
+                    </group>
+                    <group string="Seguimiento del cierre nocturno">
+                        <group>
+                            <field name="close_attempts" readonly="1"/>
+                            <field name="last_close_attempt_at" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="close_next_retry_at" readonly="1"/>
+                            <field name="close_error" readonly="1"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Datos y horarios">
+                            <group>
+                                <group>
+                                    <field name="vehicle_name"/>
+                                    <field name="work_finished"/>
+                                    <field name="travel1_enabled"/>
+                                    <field name="travel2_enabled"/>
+                                    <field name="work2_enabled"/>
+                                </group>
+                                <group>
+                                    <field name="work1_start"/>
+                                    <field name="work1_end"/>
+                                    <field name="work2_start"/>
+                                    <field name="work2_end"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Desplazamientos">
+                            <group string="Desplazamiento 1">
+                                <field name="travel1_depart"/>
+                                <field name="travel1_arrive"/>
+                                <field name="travel1_from"/>
+                                <field name="travel1_to"/>
+                            </group>
+                            <group string="Desplazamiento 2">
+                                <field name="travel2_depart"/>
+                                <field name="travel2_arrive"/>
+                                <field name="travel2_from"/>
+                                <field name="travel2_to"/>
+                            </group>
+                        </page>
+                        <page string="Trabajos realizados">
+                            <field name="work_line_ids">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="partida"/>
+                                    <field name="description"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Materiales instalados">
+                            <field name="material_ids">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="code" string="SKU" required="1"/>
+                                    <field name="partida"/>
+                                    <field name="origin"/>
+                                    <field name="description"/>
+                                    <field name="quantity"/>
+                                    <field name="unit"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Albaranes asociados">
+                            <field name="delivery_ids">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="warehouse"/>
+                                    <field name="number"/>
+                                    <field name="withdrawn_by"/>
+                                    <field name="reference"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Partes de horas generados">
+                            <field name="timesheet_ids" readonly="1">
+                                <list create="0" delete="0">
+                                    <field name="date"/>
+                                    <field name="employee_id"/>
+                                    <field name="task_id"/>
+                                    <field name="unit_amount" sum="Horas"/>
+                                    <field name="work_report_pdf_id"/>
+                                    <field name="name"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Observaciones y firmas">
+                            <field name="observations"/>
+                            <group string="Conformidad del cliente">
+                                <field name="customer_signer"/>
+                                <field name="customer_signature" widget="image"/>
+                            </group>
+                            <group string="Firmas de los operarios">
+                                <field name="signature_ids">
+                                    <list editable="bottom">
+                                        <field name="employee_id"/>
+                                        <field name="signed_at" readonly="1"/>
+                                        <field name="signature" widget="image"/>
+                                    </list>
+                                </field>
+                            </group>
+                        </page>
+                    </notebook>
+                    <div class="alert alert-info" role="alert">
+                        Fase 6: los borradores vencen a medianoche de Madrid. La tarea programada cierra el parte, adjunta un PDF a su tarea y registra una línea de horas por participante. Si falla una integración, la registra y la reintenta sin duplicar registros. Los partes ya cerrados antes de actualizar requieren activar la integración manualmente.
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_employee_work_report_search" model="ir.ui.view">
+        <field name="name">employee.work.report.search</field>
+        <field name="model">employee.work.report</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="order_id"/>
+                <field name="employee_id"/>
+                <field name="task_id"/>
+                <filter string="Borradores" name="draft" domain="[('state','=','draft')]"/>
+                <filter string="Cerrados" name="closed" domain="[('state','=','closed')]"/>
+                <filter string="Errores de cierre" name="close_error" domain="[('close_status','=','error')]"/>
+                <group expand="0" string="Agrupar por">
+                    <filter string="Fecha" name="by_work_date" context="{'group_by':'work_date'}"/>
+                    <filter string="PV" name="by_order" context="{'group_by':'order_id'}"/>
+                    <filter string="Operario" name="by_employee" context="{'group_by':'employee_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_employee_work_report" model="ir.actions.act_window">
+        <field name="name">Partes de trabajo</field>
+        <field name="res_model">employee.work.report</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_employee_work_report_search"/>
+    </record>
+    <menuitem id="menu_employee_work_reports_root" name="Partes de trabajo" sequence="65"
+              groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager"/>
+    <menuitem id="menu_employee_work_reports" name="Partes" parent="menu_employee_work_reports_root"
+              action="action_employee_work_report" sequence="10"
+              groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager"/>
+</odoo>

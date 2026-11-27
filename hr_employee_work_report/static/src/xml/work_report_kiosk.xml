@@ -1,0 +1,789 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="hr_employee_work_report.kiosk_extension"
+       t-inherit="hr_attendance.public_kiosk_app" t-inherit-mode="extension">
+        <xpath expr="//CardLayout" position="inside">
+            <!-- Lista de borradores personales de hoy -->
+            <t t-if="this.state.active_display === 'reports_home'">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Partes de trabajo">
+                    <div class="o_ep_eyebrow">MI JORNADA</div>
+                    <h2 class="o_ep_title">Partes de trabajo</h2>
+                    <p class="o_ep_hint">Crea un parte o continúa editando los borradores de hoy.</p>
+                    <button type="button" class="o_ep_primary o_ep_inline_button" t-on-click="reportStartCreate">
+                        <i class="fa fa-plus-circle me-2"/> Crear parte de trabajo
+                    </button>
+                    <t t-if="workReport.reports.length">
+                        <div class="o_ep_group_heading">Editar parte de trabajo</div>
+                        <t t-foreach="workReport.reports" t-as="report" t-key="report.id">
+                            <button type="button" class="o_ep_report_item" t-on-click="() => this.reportEdit(report.id)">
+                                <span class="o_ep_report_item_main">
+                                    <strong t-esc="report.pv"/>
+                                    <small t-esc="report.customer"/>
+                                    <small t-esc="report.task_name"/>
+                                    <small t-if="report.owner_id !== portalEmployeeId">Compartido por otro operario</small>
+                                </span>
+                                <span class="o_ep_report_item_right"><span class="o_ep_pill">Borrador</span>
+                                    <i class="fa fa-chevron-right" aria-hidden="true"/></span>
+                            </button>
+                        </t>
+                    </t>
+                    <t t-else=""><p class="o_ep_empty">Hoy todavía no tienes borradores creados.</p></t>
+                    <button class="o_ep_text_button" type="button" t-on-click="kioskReturn">Volver al menú</button>
+                </section>
+            </t>
+
+            <!-- Creación: una pregunta (o pequeño bloque) por pantalla -->
+            <t t-if="this.state.active_display === 'reports_create'">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Cuestionario de parte de trabajo">
+                    <div class="o_ep_wizard_heading">
+                        <span class="o_ep_eyebrow">NUEVO PARTE DE TRABAJO</span>
+                        <span class="o_ep_wizard_counter">Paso <t t-esc="this.reportWizardIndex()"/> de <t t-esc="this.reportWizardSteps().length"/></span>
+                    </div>
+                    <div class="o_ep_progress" role="progressbar" t-att-aria-valuenow="this.reportWizardIndex()"
+                         aria-valuemin="1" t-att-aria-valuemax="this.reportWizardSteps().length">
+                        <span t-att-style="'width: ' + this.reportWizardPercent()"/>
+                    </div>
+                    <t t-if="workReport.step === 'pv'">
+                        <h2 class="o_ep_title">¿A qué PV corresponde el trabajo?</h2>
+                        <p class="o_ep_hint">Busca el número de pedido de venta. Debe tener una tarea asociada.</p>
+                        <label for="o_ep_pv_search" class="o_ep_label">Número de PV</label>
+                        <div class="o_ep_search_row">
+                            <input id="o_ep_pv_search" type="search" class="o_ep_input" placeholder="Ej. OPT/25/2165"
+                                   t-model="workReport.query"/>
+                            <button type="button" class="o_ep_secondary" t-on-click="() => this.reportSearchOrders(false)"
+                                    aria-label="Buscar PV"><i class="fa fa-search" aria-hidden="true"/></button>
+                        </div>
+                        <div class="o_ep_results" t-if="workReport.orders.length">
+                            <t t-foreach="workReport.orders" t-as="order" t-key="order.id">
+                                <button class="o_ep_result" type="button" t-on-click="() => this.reportChooseOrder(order)">
+                                    <strong t-esc="order.name"/><small t-esc="order.customer"/>
+                                </button>
+                            </t>
+                        </div>
+                        <div t-if="workReport.selectedOrderId" class="o_ep_selected">
+                            <i class="fa fa-check-circle me-2"/><strong t-esc="workReport.selectedOrderName"/>
+                            <small t-esc="workReport.selectedCustomer"/>
+                        </div>
+                    </t>
+                    <t t-elif="workReport.step === 'task'">
+                        <h2 class="o_ep_title">¿En qué tarea has trabajado?</h2>
+                        <p class="o_ep_hint">El PV tiene varias tareas. Selecciona la correcta.</p>
+                        <t t-foreach="workReport.tasks" t-as="task" t-key="task.id">
+                            <button type="button" t-on-click="() => this.workReport.taskId = task.id"
+                                    t-att-class="workReport.taskId === task.id ? 'o_ep_option is-active' : 'o_ep_option'">
+                                <i t-att-class="workReport.taskId === task.id ? 'fa fa-check-circle' : 'fa fa-circle-o'"/>
+                                <span t-esc="task.name"/>
+                            </button>
+                        </t>
+                    </t>
+                    <t t-elif="workReport.step === 'type'">
+                        <h2 class="o_ep_title">¿Has trabajado solo o en equipo?</h2>
+                        <p class="o_ep_hint">Si trabajáis juntos, todos podréis consultar y editar el mismo borrador desde vuestros enlaces.</p>
+                        <button type="button" t-on-click="() => this.reportSetType('individual')"
+                                t-att-class="workReport.type === 'individual' ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-user"/><span>Individual — solo yo</span>
+                        </button>
+                        <button type="button" t-on-click="() => this.reportSetType('collective')"
+                                t-att-class="workReport.type === 'collective' ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-users"/><span>Colectivo — varios operarios</span>
+                        </button>
+                    </t>
+
+                    <t t-elif="workReport.step === 'participants'">
+                        <h2 class="o_ep_title">¿Qué compañeros han participado?</h2>
+                        <p class="o_ep_hint">Busca a los operarios. Cada uno podrá editar este borrador con su propio PIN.</p>
+                        <t t-foreach="workReport.participants" t-as="person" t-key="person.id">
+                            <div class="o_ep_participant_row">
+                                <span><i class="fa fa-user me-2"/><t t-esc="person.name"/>
+                                    <small t-if="person.id === portalEmployeeId"> (responsable)</small>
+                                </span>
+                                <button t-if="person.id !== portalEmployeeId" type="button" aria-label="Quitar operario"
+                                        t-on-click="() => this.reportToggleParticipant(person)" t-att-disabled="workReport.loading">
+                                    <i class="fa fa-times"/></button>
+                            </div>
+                        </t>
+                        <label class="o_ep_label mt-3" for="o_ep_employee_find">Añadir operario</label>
+                        <div class="o_ep_search_row">
+                            <input id="o_ep_employee_find" type="search" class="o_ep_input" placeholder="Nombre del compañero"
+                                   t-model="workReport.employeeQuery"/>
+                            <button type="button" class="o_ep_secondary" aria-label="Buscar operario" t-on-click="reportFindEmployees">
+                                <i class="fa fa-search"/></button>
+                        </div>
+                        <div class="o_ep_results" t-if="workReport.employeeResults.length">
+                            <t t-foreach="workReport.employeeResults" t-as="person" t-key="person.id">
+                                <button class="o_ep_result" type="button" t-on-click="() => this.reportToggleParticipant(person)"
+                                        t-att-disabled="workReport.loading">
+                                    <strong t-esc="person.name"/>
+                                    <small t-if="workReport.participants.some((p) => p.id === person.id)">Ya participa</small>
+                                    <small t-else="">Añadir al parte</small>
+                                </button>
+                            </t>
+                        </div>
+                    </t>
+                    <t t-elif="workReport.step === 'vehicle'">
+                        <h2 class="o_ep_title">¿Qué vehículo has utilizado?</h2>
+                        <p class="o_ep_hint">Indica matrícula o identificación. Puedes dejarlo vacío si no corresponde.</p>
+                        <label for="o_ep_vehicle" class="o_ep_label">Vehículo</label>
+                        <input id="o_ep_vehicle" class="o_ep_input" type="text" maxlength="160"
+                               placeholder="Ej. Furgoneta 01" t-model="workReport.form.vehicle_name"
+                               t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                    </t>
+                    <t t-elif="workReport.step === 'finished'">
+                        <h2 class="o_ep_title">¿Ha finalizado el trabajo?</h2>
+                        <p class="o_ep_hint">Se refiere al trabajo del PV, no al estado del borrador.</p>
+                        <button type="button" t-on-click="() => this.reportSetFinished('yes')"
+                                t-att-class="workReport.form.work_finished === 'yes' ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-check-circle"/><span>Sí, finalizado</span>
+                        </button>
+                        <button type="button" t-on-click="() => this.reportSetFinished('no')"
+                                t-att-class="workReport.form.work_finished === 'no' ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-circle-o"/><span>No, sigue pendiente</span>
+                        </button>
+                    </t>
+                    <t t-elif="workReport.step === 'travel_choice'">
+                        <h2 class="o_ep_title">¿Has realizado algún desplazamiento?</h2>
+                        <p class="o_ep_hint">Si respondes que no, omitiremos las preguntas de salidas y llegadas.</p>
+                        <button type="button" t-on-click="() => this.reportSetFlag('travel1_enabled', true)"
+                                t-att-class="workReport.form.travel1_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-car"/><span>Sí, añadir desplazamiento</span>
+                        </button>
+                        <button type="button" t-on-click="() => this.reportSetFlag('travel1_enabled', false)"
+                                t-att-class="!workReport.form.travel1_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-minus-circle"/><span>No he realizado desplazamientos</span>
+                        </button>
+                    </t>
+                    <t t-elif="workReport.step === 'travel_1'">
+                        <h2 class="o_ep_title">¿Cómo ha sido el primer desplazamiento?</h2>
+                        <p class="o_ep_hint">Anota las horas de salida y llegada, además de la ruta.</p>
+                        <div class="o_ep_two_fields">
+                            <div><label class="o_ep_label" for="o_ep_t1_dep">Salida 1</label>
+                                <input id="o_ep_t1_dep" class="o_ep_input" type="time" t-model="workReport.form.travel1_depart"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                            <div><label class="o_ep_label" for="o_ep_t1_arr">Llegada 1</label>
+                                <input id="o_ep_t1_arr" class="o_ep_input" type="time" t-model="workReport.form.travel1_arrive"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                        </div>
+                        <label class="o_ep_label" for="o_ep_t1_from">Ubicación de salida</label>
+                        <input id="o_ep_t1_from" class="o_ep_input o_ep_field_spacing" type="text" maxlength="180" placeholder="Desde..."
+                               t-model="workReport.form.travel1_from" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                        <label class="o_ep_label" for="o_ep_t1_to">Destino</label>
+                        <input id="o_ep_t1_to" class="o_ep_input" type="text" maxlength="180" placeholder="Hasta..."
+                               t-model="workReport.form.travel1_to" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                    </t>
+                    <t t-elif="workReport.step === 'travel2_choice'">
+                        <h2 class="o_ep_title">¿Has realizado un segundo desplazamiento?</h2>
+                        <button type="button" t-on-click="() => this.reportSetFlag('travel2_enabled', true)"
+                                t-att-class="workReport.form.travel2_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-plus-circle"/><span>Sí</span></button>
+                        <button type="button" t-on-click="() => this.reportSetFlag('travel2_enabled', false)"
+                                t-att-class="!workReport.form.travel2_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-minus-circle"/><span>No</span></button>
+                    </t>
+                    <t t-elif="workReport.step === 'travel_2'">
+                        <h2 class="o_ep_title">¿Cómo ha sido el segundo desplazamiento?</h2>
+                        <div class="o_ep_two_fields">
+                            <div><label class="o_ep_label" for="o_ep_t2_dep">Salida 2</label>
+                                <input id="o_ep_t2_dep" class="o_ep_input" type="time" t-model="workReport.form.travel2_depart"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                            <div><label class="o_ep_label" for="o_ep_t2_arr">Llegada 2</label>
+                                <input id="o_ep_t2_arr" class="o_ep_input" type="time" t-model="workReport.form.travel2_arrive"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                        </div>
+                        <label class="o_ep_label" for="o_ep_t2_from">Ubicación de salida</label>
+                        <input id="o_ep_t2_from" class="o_ep_input o_ep_field_spacing" type="text" maxlength="180"
+                               t-model="workReport.form.travel2_from" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                        <label class="o_ep_label" for="o_ep_t2_to">Destino</label>
+                        <input id="o_ep_t2_to" class="o_ep_input" type="text" maxlength="180"
+                               t-model="workReport.form.travel2_to" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                    </t>
+                    <t t-elif="workReport.step === 'work_1'">
+                        <h2 class="o_ep_title">¿A qué hora has comenzado y terminado?</h2>
+                        <p class="o_ep_hint">Primer intervalo de trabajo. No modifica tus fichajes.</p>
+                        <div class="o_ep_two_fields">
+                            <div><label class="o_ep_label" for="o_ep_w1_start">Inicio 1</label>
+                                <input id="o_ep_w1_start" class="o_ep_input" type="time" t-model="workReport.form.work1_start"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                            <div><label class="o_ep_label" for="o_ep_w1_end">Fin 1</label>
+                                <input id="o_ep_w1_end" class="o_ep_input" type="time" t-model="workReport.form.work1_end"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                        </div>
+                    </t>
+                    <t t-elif="workReport.step === 'work2_choice'">
+                        <h2 class="o_ep_title">¿Has realizado un segundo intervalo de trabajo?</h2>
+                        <p class="o_ep_hint">Por ejemplo, después de una pausa o en una segunda intervención.</p>
+                        <button type="button" t-on-click="() => this.reportSetFlag('work2_enabled', true)"
+                                t-att-class="workReport.form.work2_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-plus-circle"/><span>Sí</span></button>
+                        <button type="button" t-on-click="() => this.reportSetFlag('work2_enabled', false)"
+                                t-att-class="!workReport.form.work2_enabled ? 'o_ep_option is-active' : 'o_ep_option'">
+                            <i class="fa fa-minus-circle"/><span>No</span></button>
+                    </t>
+                    <t t-elif="workReport.step === 'work_2'">
+                        <h2 class="o_ep_title">¿A qué hora ha sido el segundo intervalo?</h2>
+                        <div class="o_ep_two_fields">
+                            <div><label class="o_ep_label" for="o_ep_w2_start">Inicio 2</label>
+                                <input id="o_ep_w2_start" class="o_ep_input" type="time" t-model="workReport.form.work2_start"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                            <div><label class="o_ep_label" for="o_ep_w2_end">Fin 2</label>
+                                <input id="o_ep_w2_end" class="o_ep_input" type="time" t-model="workReport.form.work2_end"
+                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                        </div>
+                    </t>
+                    <t t-elif="workReport.step === 'work_lines'">
+                        <h2 class="o_ep_title">¿Qué trabajos has realizado?</h2>
+                        <p class="o_ep_hint">Añade tantas partidas como necesites. Puedes continuar aunque falten partidas y completarlas después.</p>
+                        <t t-foreach="workReport.workLines" t-as="line" t-key="line.id">
+                            <div class="o_ep_saved_line"><strong t-esc="line.partida || 'Sin partida'"/>
+                                <span t-esc="line.description"/></div>
+                        </t>
+                        <label class="o_ep_label" for="o_ep_new_partida">Partida (opcional)</label>
+                        <input id="o_ep_new_partida" class="o_ep_input" maxlength="80" type="text"
+                               t-model="workReport.newPartida" placeholder="Ej. 1.1" t-on-input="reportAutosaveNewLine" t-on-blur="reportFlushForm"/>
+                        <label class="o_ep_label" for="o_ep_new_desc">Descripción del trabajo</label>
+                        <textarea id="o_ep_new_desc" class="o_ep_input o_ep_textarea" rows="4" maxlength="5000"
+                                  placeholder="Explica el trabajo realizado..." t-model="workReport.newDescription" t-on-input="reportAutosaveNewLine" t-on-blur="reportFlushForm"/>
+                        <button type="button" class="o_ep_secondary o_ep_full_width o_ep_add_line"
+                                t-on-click="reportAddLine" t-att-disabled="workReport.loading">
+                            <i class="fa fa-plus me-2"/> Añadir trabajo
+                        </button>
+                    </t>
+
+                    <t t-elif="workReport.step === 'materials_choice'">
+                        <h2 class="o_ep_title">¿Has instalado materiales?</h2>
+                        <p class="o_ep_hint">Podrás indicar códigos, partidas, origen y cantidad utilizada.</p>
+                        <button type="button" t-on-click="() => this.workReport.materialEnabled = true"
+                                t-att-class="workReport.materialEnabled ? 'o_ep_option is-active' : 'o_ep_option'"><i class="fa fa-check"/> Sí</button>
+                        <button type="button" t-on-click="() => this.workReport.materialEnabled = false"
+                                t-att-class="!workReport.materialEnabled ? 'o_ep_option is-active' : 'o_ep_option'"><i class="fa fa-times"/> No, ninguno</button>
+                        <p t-if="workReport.materialLines.length" class="o_ep_micro">Ya hay materiales guardados. Selecciona Sí para revisarlos; elegir No no elimina los existentes.</p>
+                    </t>
+                    <t t-elif="workReport.step === 'materials'">
+                        <h2 class="o_ep_title">Materiales instalados</h2>
+                        <p class="o_ep_hint">Añade cada material y pulsa «Añadir material».</p>
+                        <t t-foreach="workReport.materialLines" t-as="row" t-key="row.id">
+                            <div class="o_ep_saved_line"><strong t-esc="row.code || row.partida || 'Material'"/>
+                                <span t-esc="row.description"/>
+                                <small><t t-esc="row.quantity"/> <t t-esc="row.unit === 'm' ? 'm' : 'uds'"/> · <t t-esc="row.origin ? row.origin.toUpperCase() : 'Sin origen'"/></small></div>
+                        </t>
+                        <t t-call="hr_employee_work_report.material_new_fields"/>
+                    </t>
+                    <t t-elif="workReport.step === 'deliveries_choice'">
+                        <h2 class="o_ep_title">¿Hay albaranes asociados?</h2>
+                        <button type="button" t-on-click="() => this.workReport.deliveryEnabled = true"
+                                t-att-class="workReport.deliveryEnabled ? 'o_ep_option is-active' : 'o_ep_option'"><i class="fa fa-check"/> Sí</button>
+                        <button type="button" t-on-click="() => this.workReport.deliveryEnabled = false"
+                                t-att-class="!workReport.deliveryEnabled ? 'o_ep_option is-active' : 'o_ep_option'"><i class="fa fa-times"/> No</button>
+                        <p t-if="workReport.deliveryLines.length" class="o_ep_micro">Los albaranes ya guardados no se borran al seleccionar No.</p>
+                    </t>
+                    <t t-elif="workReport.step === 'deliveries'">
+                        <h2 class="o_ep_title">Albaranes del trabajo</h2>
+                        <t t-foreach="workReport.deliveryLines" t-as="row" t-key="row.id">
+                            <div class="o_ep_saved_line"><strong t-esc="row.number"/>
+                                <small t-esc="row.warehouse || 'Sin almacén'"/></div>
+                        </t>
+                        <t t-call="hr_employee_work_report.delivery_new_fields"/>
+                    </t>
+                    <t t-elif="workReport.step === 'observations'">
+                        <h2 class="o_ep_title">¿Quieres añadir alguna observación?</h2>
+                        <p class="o_ep_hint">Es opcional. Puedes anotar incidencias, pendientes o aclaraciones.</p>
+                        <label class="o_ep_label" for="o_ep_observations">Observaciones</label>
+                        <textarea id="o_ep_observations" class="o_ep_input o_ep_textarea" rows="6" maxlength="6000"
+                                  placeholder="Escribe aquí..." t-model="workReport.form.observations"
+                                  t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                    </t>
+
+                    <t t-elif="workReport.step === 'signatures'">
+                        <h2 class="o_ep_title">Firmas y conformidad</h2>
+                        <p class="o_ep_hint">Las firmas pueden añadirse ahora o desde el editor durante el día. Cada operario firma desde su propio enlace.</p>
+                        <t t-call="hr_employee_work_report.signature_fields"/>
+                    </t>
+                    <t t-elif="workReport.step === 'finish'">
+                        <div class="o_ep_wizard_complete"><i class="fa fa-check-circle" aria-hidden="true"/></div>
+                        <h2 class="o_ep_title">Tu borrador está guardado</h2>
+                        <p class="o_ep_hint">Puedes continuar editándolo durante el día desde «Mis borradores». No queda cerrado por terminar este cuestionario.</p>
+                        <div class="o_ep_selected"><strong t-esc="workReport.selectedOrderName"/>
+                            <small t-esc="workReport.selectedCustomer"/></div>
+                    </t>
+                    <p class="o_ep_save_indicator" role="status" aria-live="polite">
+                        <t t-if="workReport.saveStatus === 'saving'">Guardando cambios...</t>
+                        <t t-elif="workReport.saveStatus === 'pending'">Cambios pendientes de guardar</t>
+                        <t t-elif="workReport.saveStatus === 'saved'"><i class="fa fa-check me-1"/> Cambios guardados</t>
+                    </p>
+                    <p class="o_ep_error" role="alert" t-if="workReport.error"><t t-esc="workReport.error"/></p>
+                    <div class="o_ep_nav_buttons">
+                        <button type="button" class="o_ep_secondary" t-on-click="reportPrevious"
+                                t-att-disabled="workReport.loading">Atrás</button>
+                        <t t-if="workReport.step === 'finish'">
+                            <button type="button" class="o_ep_primary" t-on-click="reportFinishWizard"
+                                    t-att-disabled="workReport.loading">Ver mi borrador</button>
+                        </t>
+                        <t t-else="">
+                            <button type="button" class="o_ep_primary" t-on-click="reportNext"
+                                    t-att-disabled="workReport.loading">Continuar</button>
+                        </t>
+                    </div>
+                </section>
+            </t>
+
+            <!-- Edición posterior: todas las secciones contraídas (estilo FAQ) -->
+            <t t-if="this.state.active_display === 'reports_edit' and workReport.report">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Editar parte de trabajo">
+                    <div class="o_ep_edit_nav">
+                        <button type="button" class="o_ep_back_button" t-on-click="reportBackToList"
+                                t-att-disabled="workReport.loading" aria-label="Volver a mis borradores">
+                            <i class="fa fa-arrow-left" aria-hidden="true"/><span>Mis borradores</span>
+                        </button>
+                        <span class="o_ep_edit_nav_context">EDITAR BORRADOR</span>
+                    </div>
+                    <h2 class="o_ep_title" t-esc="workReport.report.pv"/>
+                    <p class="o_ep_hint">Toca una sección para revisar o modificar sus datos.</p>
+                    <button type="button" class="o_ep_refresh_shared" t-on-click="reportRefreshShared"
+                            t-att-disabled="workReport.loading"><i class="fa fa-refresh me-1"/> Actualizar cambios de compañeros</button>
+                    <p class="o_ep_save_indicator" role="status" aria-live="polite">
+                        <t t-if="workReport.saveStatus === 'saving'">Guardando cambios...</t>
+                        <t t-elif="workReport.saveStatus === 'pending'">Cambios pendientes de guardar</t>
+                        <t t-elif="workReport.saveStatus === 'saved'"><i class="fa fa-check me-1"/> Guardado</t>
+                    </p>
+                    <div class="o_ep_edit_accordion">
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('general')"
+                                    t-att-aria-expanded="workReport.expanded === 'general'">
+                                <span><strong>Datos generales</strong><small>PV, tarea, modalidad y vehículo</small></span>
+                                <i t-att-class="workReport.expanded === 'general' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'general'">
+                                <label class="o_ep_label" for="o_ep_edit_pv">PV seleccionado</label>
+                                <div class="o_ep_selected"><strong t-esc="workReport.editOrderName"/><small t-esc="workReport.editCustomer"/></div>
+                                <p t-if="!this.reportIsOwner()" class="o_ep_micro">Solo el responsable puede cambiar el PV, la tarea o la modalidad.</p>
+                                <p t-if="this.reportIsOwner()" class="o_ep_micro">Cambiar PV:</p>
+                                <div t-if="this.reportIsOwner()" class="o_ep_search_row">
+                                    <input id="o_ep_edit_pv" class="o_ep_input" type="search" placeholder="Buscar otro PV..."
+                                           t-model="workReport.editQuery"/>
+                                    <button type="button" class="o_ep_secondary" t-on-click="() => this.reportSearchOrders(true)"
+                                            aria-label="Buscar otro PV"><i class="fa fa-search"/></button>
+                                </div>
+                                <div class="o_ep_results" t-if="this.reportIsOwner() &amp;&amp; workReport.editOrders.length">
+                                    <t t-foreach="workReport.editOrders" t-as="order" t-key="order.id">
+                                        <button class="o_ep_result" type="button" t-on-click="() => this.reportChooseOrder(order, true)">
+                                            <strong t-esc="order.name"/><small t-esc="order.customer"/>
+                                        </button>
+                                    </t>
+                                </div>
+                                <label class="o_ep_label mt-3" for="o_ep_edit_task">Tarea</label>
+                                <select id="o_ep_edit_task" class="o_ep_input"
+                                        t-on-change="(ev) => this.workReport.editTaskId = Number(ev.target.value)"
+                                        t-att-disabled="!this.reportIsOwner()">
+                                    <option value="0">Seleccionar tarea</option>
+                                    <t t-foreach="workReport.editTasks" t-as="task" t-key="task.id">
+                                        <option t-att-value="task.id" t-att-selected="task.id === workReport.editTaskId"><t t-esc="task.name"/></option>
+                                    </t>
+                                </select>
+                                <label class="o_ep_label mt-3" for="o_ep_edit_type">Modalidad</label>
+                                <select id="o_ep_edit_type" class="o_ep_input"
+                                        t-on-change="(ev) => this.workReport.editType = ev.target.value"
+                                        t-att-disabled="!this.reportIsOwner()">
+                                    <option value="individual" t-att-selected="workReport.editType === 'individual'">Individual</option>
+                                    <option value="collective" t-att-selected="workReport.editType === 'collective'">Colectivo</option>
+                                </select>
+                                <label class="o_ep_label mt-3" for="o_ep_edit_vehicle">Vehículo</label>
+                                <input id="o_ep_edit_vehicle" class="o_ep_input" type="text" maxlength="160"
+                                       t-model="workReport.form.vehicle_name" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                <label class="o_ep_label mt-3" for="o_ep_edit_finished">Trabajo finalizado</label>
+                                <select id="o_ep_edit_finished" class="o_ep_input"
+                                        t-on-change="(ev) => this.reportSetFinished(ev.target.value)">
+                                    <option value="" t-att-selected="!workReport.form.work_finished">Sin indicar</option>
+                                    <option value="yes" t-att-selected="workReport.form.work_finished === 'yes'">Sí</option>
+                                    <option value="no" t-att-selected="workReport.form.work_finished === 'no'">No</option>
+                                </select>
+                                <button type="button" class="o_ep_primary" t-on-click="reportSaveEdit"
+                                        t-att-disabled="workReport.loading || !workReport.editTaskId">Guardar datos generales</button>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('participants')"
+                                    t-att-aria-expanded="workReport.expanded === 'participants'">
+                                <span><strong>Operarios participantes</strong><small t-esc="workReport.participants.map((p) => p.name).join(', ') || 'Sin operarios'"/></span>
+                                <i t-att-class="workReport.expanded === 'participants' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'participants'">
+                                <t t-foreach="workReport.participants" t-as="person" t-key="person.id">
+                                    <div class="o_ep_participant_row"><span t-esc="person.name"/>
+                                        <button type="button" t-if="this.reportIsOwner() &amp;&amp; person.id !== workReport.report.owner_id"
+                                                t-on-click="() => this.reportToggleParticipant(person)" aria-label="Quitar operario"><i class="fa fa-times"/></button>
+                                    </div>
+                                </t>
+                                <t t-if="this.reportIsOwner() &amp;&amp; workReport.report.report_type === 'collective'">
+                                    <label for="o_ep_edit_employee_find" class="o_ep_label mt-3">Añadir operario</label>
+                                    <div class="o_ep_search_row">
+                                        <input id="o_ep_edit_employee_find" class="o_ep_input" type="search" t-model="workReport.employeeQuery" placeholder="Buscar compañero..."/>
+                                        <button type="button" class="o_ep_secondary" t-on-click="reportFindEmployees"><i class="fa fa-search"/></button>
+                                    </div>
+                                    <div class="o_ep_results" t-if="workReport.employeeResults.length">
+                                        <t t-foreach="workReport.employeeResults" t-as="person" t-key="person.id">
+                                            <button type="button" class="o_ep_result" t-on-click="() => this.reportToggleParticipant(person)"
+                                                    t-att-disabled="workReport.loading">
+                                                <strong t-esc="person.name"/><small>Añadir / quitar</small>
+                                            </button>
+                                        </t>
+                                    </div>
+                                </t>
+                                <p t-else="" class="o_ep_micro">La lista la gestiona quien creó el parte. Todos los participantes pueden editar los demás datos.</p>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('travel')"
+                                    t-att-aria-expanded="workReport.expanded === 'travel'">
+                                <span><strong>Desplazamientos y horarios</strong><small>Salida, llegada, inicio y fin</small></span>
+                                <i t-att-class="workReport.expanded === 'travel' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'travel'">
+                                <p class="o_ep_micro">¿Has realizado desplazamientos?</p>
+                                <div class="o_ep_toggle_row">
+                                    <button type="button" t-att-class="workReport.form.travel1_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                            t-on-click="() => this.reportSetFlag('travel1_enabled', true)">Sí</button>
+                                    <button type="button" t-att-class="!workReport.form.travel1_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                            t-on-click="() => this.reportSetFlag('travel1_enabled', false)">No</button>
+                                </div>
+                                <t t-if="workReport.form.travel1_enabled">
+                                    <h3 class="o_ep_section_title">Desplazamiento 1</h3>
+                                    <div class="o_ep_two_fields">
+                                        <div><label class="o_ep_label" for="o_ep_edit_t1d">Salida 1</label>
+                                            <input id="o_ep_edit_t1d" class="o_ep_input" type="time" t-model="workReport.form.travel1_depart"
+                                                   t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                        <div><label class="o_ep_label" for="o_ep_edit_t1a">Llegada 1</label>
+                                            <input id="o_ep_edit_t1a" class="o_ep_input" type="time" t-model="workReport.form.travel1_arrive"
+                                                   t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                    </div>
+                                    <label class="o_ep_label o_ep_field_spacing" for="o_ep_edit_t1from">Ubicación de salida</label>
+                                    <input id="o_ep_edit_t1from" class="o_ep_input" type="text" maxlength="180"
+                                           t-model="workReport.form.travel1_from" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                    <label class="o_ep_label o_ep_field_spacing" for="o_ep_edit_t1to">Destino</label>
+                                    <input id="o_ep_edit_t1to" class="o_ep_input" type="text" maxlength="180"
+                                           t-model="workReport.form.travel1_to" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                    <p class="o_ep_micro">¿Segundo desplazamiento?</p>
+                                    <div class="o_ep_toggle_row">
+                                        <button type="button" t-att-class="workReport.form.travel2_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                                t-on-click="() => this.reportSetFlag('travel2_enabled', true)">Sí</button>
+                                        <button type="button" t-att-class="!workReport.form.travel2_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                                t-on-click="() => this.reportSetFlag('travel2_enabled', false)">No</button>
+                                    </div>
+                                    <t t-if="workReport.form.travel2_enabled">
+                                        <h3 class="o_ep_section_title">Desplazamiento 2</h3>
+                                        <div class="o_ep_two_fields">
+                                            <div><label class="o_ep_label" for="o_ep_edit_t2d">Salida 2</label>
+                                                <input id="o_ep_edit_t2d" class="o_ep_input" type="time" t-model="workReport.form.travel2_depart"
+                                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                            <div><label class="o_ep_label" for="o_ep_edit_t2a">Llegada 2</label>
+                                                <input id="o_ep_edit_t2a" class="o_ep_input" type="time" t-model="workReport.form.travel2_arrive"
+                                                       t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                        </div>
+                                        <label class="o_ep_label o_ep_field_spacing" for="o_ep_edit_t2from">Ubicación de salida</label>
+                                        <input id="o_ep_edit_t2from" class="o_ep_input" type="text" maxlength="180"
+                                               t-model="workReport.form.travel2_from" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                        <label class="o_ep_label o_ep_field_spacing" for="o_ep_edit_t2to">Destino</label>
+                                        <input id="o_ep_edit_t2to" class="o_ep_input" type="text" maxlength="180"
+                                               t-model="workReport.form.travel2_to" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                    </t>
+                                </t>
+                                <h3 class="o_ep_section_title">Horario de trabajo 1</h3>
+                                <div class="o_ep_two_fields">
+                                    <div><label class="o_ep_label" for="o_ep_edit_w1s">Inicio 1</label>
+                                        <input id="o_ep_edit_w1s" class="o_ep_input" type="time" t-model="workReport.form.work1_start"
+                                               t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                    <div><label class="o_ep_label" for="o_ep_edit_w1e">Fin 1</label>
+                                        <input id="o_ep_edit_w1e" class="o_ep_input" type="time" t-model="workReport.form.work1_end"
+                                               t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                </div>
+                                <p class="o_ep_micro">¿Segundo intervalo de trabajo?</p>
+                                <div class="o_ep_toggle_row">
+                                    <button type="button" t-att-class="workReport.form.work2_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                            t-on-click="() => this.reportSetFlag('work2_enabled', true)">Sí</button>
+                                    <button type="button" t-att-class="!workReport.form.work2_enabled ? 'o_ep_option is-active' : 'o_ep_option'"
+                                            t-on-click="() => this.reportSetFlag('work2_enabled', false)">No</button>
+                                </div>
+                                <t t-if="workReport.form.work2_enabled">
+                                    <h3 class="o_ep_section_title">Horario de trabajo 2</h3>
+                                    <div class="o_ep_two_fields">
+                                        <div><label class="o_ep_label" for="o_ep_edit_w2s">Inicio 2</label>
+                                            <input id="o_ep_edit_w2s" class="o_ep_input" type="time" t-model="workReport.form.work2_start"
+                                                   t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                        <div><label class="o_ep_label" for="o_ep_edit_w2e">Fin 2</label>
+                                            <input id="o_ep_edit_w2e" class="o_ep_input" type="time" t-model="workReport.form.work2_end"
+                                                   t-on-input="reportAutosave" t-on-blur="reportFlushForm"/></div>
+                                    </div>
+                                </t>
+                                <p class="o_ep_micro">Estos horarios no alteran las asistencias.</p>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('works')"
+                                    t-att-aria-expanded="workReport.expanded === 'works'">
+                                <span><strong>Trabajos realizados</strong><small>Partidas y descripciones</small></span>
+                                <i t-att-class="workReport.expanded === 'works' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'works'">
+                                <t t-foreach="workReport.workLines" t-as="line" t-key="line.id">
+                                    <div class="o_ep_line_editor">
+                                        <div class="o_ep_line_heading">
+                                            <strong>Partida <t t-esc="line_index + 1"/></strong>
+                                            <button type="button" class="o_ep_small_delete" t-on-click="() => this.reportRemoveLine(line)"
+                                                    t-att-disabled="workReport.loading" t-att-aria-label="'Eliminar partida ' + (line_index + 1)">
+                                                <i class="fa fa-trash-o" aria-hidden="true"/> Eliminar
+                                            </button>
+                                        </div>
+                                        <label class="o_ep_label">Partida / referencia</label>
+                                        <input class="o_ep_input" type="text" maxlength="80" t-model="line.partida"
+                                               t-on-input="() => this.reportLineChanged(line)" t-on-blur="() => this.reportFlushLine(line)"/>
+                                        <label class="o_ep_label o_ep_field_spacing">Descripción</label>
+                                        <textarea class="o_ep_input o_ep_textarea" rows="3" maxlength="5000" t-model="line.description"
+                                                  t-on-input="() => this.reportLineChanged(line)" t-on-blur="() => this.reportFlushLine(line)"/>
+                                    </div>
+                                </t>
+                                <h3 class="o_ep_section_title">Añadir trabajo</h3>
+                                <label class="o_ep_label" for="o_ep_edit_new_partida">Partida (opcional)</label>
+                                <input id="o_ep_edit_new_partida" class="o_ep_input" type="text" maxlength="80"
+                                       t-model="workReport.newPartida" t-on-input="reportAutosaveNewLine" t-on-blur="reportFlushForm"/>
+                                <label class="o_ep_label o_ep_field_spacing" for="o_ep_edit_new_desc">Descripción</label>
+                                <textarea id="o_ep_edit_new_desc" class="o_ep_input o_ep_textarea" rows="4" maxlength="5000"
+                                          t-model="workReport.newDescription" t-on-input="reportAutosaveNewLine" t-on-blur="reportFlushForm"/>
+                                <button type="button" class="o_ep_secondary o_ep_full_width o_ep_add_line" t-on-click="reportAddLine"
+                                        t-att-disabled="workReport.loading"><i class="fa fa-plus me-2"/> Añadir trabajo</button>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('materials')"
+                                    t-att-aria-expanded="workReport.expanded === 'materials'">
+                                <span><strong>Materiales instalados</strong><small><t t-esc="workReport.materialLines.length"/> materiales</small></span>
+                                <i t-att-class="workReport.expanded === 'materials' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'materials'">
+                                <t t-foreach="workReport.materialLines" t-as="row" t-key="row.id">
+                                    <div class="o_ep_line_editor">
+                                        <div class="o_ep_line_heading"><strong>Material instalado</strong>
+                                            <button type="button" class="o_ep_small_delete" t-on-click="() => this.reportRemoveExtra('material', row)"><i class="fa fa-trash-o"/> Eliminar</button>
+                                        </div>
+                                        <t t-call="hr_employee_work_report.material_existing_fields"/>
+                                    </div>
+                                </t>
+                                <h3 class="o_ep_section_title">Añadir material</h3>
+                                <t t-call="hr_employee_work_report.material_new_fields"/>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('deliveries')"
+                                    t-att-aria-expanded="workReport.expanded === 'deliveries'">
+                                <span><strong>Albaranes asociados</strong><small><t t-esc="workReport.deliveryLines.length"/> albaranes</small></span>
+                                <i t-att-class="workReport.expanded === 'deliveries' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'deliveries'">
+                                <t t-foreach="workReport.deliveryLines" t-as="row" t-key="row.id">
+                                    <div class="o_ep_line_editor">
+                                        <div class="o_ep_line_heading"><strong>Albarán</strong>
+                                            <button type="button" class="o_ep_small_delete" t-on-click="() => this.reportRemoveExtra('delivery', row)"><i class="fa fa-trash-o"/> Eliminar</button>
+                                        </div>
+                                        <t t-call="hr_employee_work_report.delivery_existing_fields"/>
+                                    </div>
+                                </t>
+                                <h3 class="o_ep_section_title">Añadir albarán</h3>
+                                <t t-call="hr_employee_work_report.delivery_new_fields"/>
+                            </div>
+                        </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('observations')"
+                                    t-att-aria-expanded="workReport.expanded === 'observations'">
+                                <span><strong>Observaciones y firmas</strong><small>Firmas individuales y conformidad del cliente</small></span>
+                                <i t-att-class="workReport.expanded === 'observations' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'observations'">
+                                <label class="o_ep_label" for="o_ep_edit_obs">Observaciones</label>
+                                <textarea id="o_ep_edit_obs" class="o_ep_input o_ep_textarea" rows="5" maxlength="6000"
+                                          t-model="workReport.form.observations" t-on-input="reportAutosave" t-on-blur="reportFlushForm"/>
+                                <t t-call="hr_employee_work_report.signature_fields"/>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="o_ep_error" role="alert" t-if="workReport.error"><t t-esc="workReport.error"/></p>
+                    <div class="o_ep_edit_actions">
+                        <button type="button" class="o_ep_secondary o_ep_preview_button" t-on-click="reportPreview"
+                                t-att-disabled="workReport.loading">
+                            <i class="fa fa-file-text-o" aria-hidden="true"/> Previsualizar
+                        </button>
+                        <button t-if="this.reportIsOwner()" type="button" class="o_ep_secondary o_ep_delete_button" t-on-click="reportAskDelete"
+                                t-att-disabled="workReport.loading" aria-label="Eliminar borrador">
+                            <i class="fa fa-trash-o" aria-hidden="true"/> Eliminar
+                        </button>
+                    </div>
+                    <div t-if="workReport.confirmDelete" class="o_ep_delete_confirmation" role="alertdialog"
+                         aria-labelledby="o_ep_delete_title" aria-describedby="o_ep_delete_details">
+                        <strong id="o_ep_delete_title">¿Eliminar este borrador?</strong>
+                        <p id="o_ep_delete_details">Se borrará el parte <t t-esc="workReport.report.pv"/>. Esta acción no se puede deshacer.</p>
+                        <div class="o_ep_delete_confirmation_actions">
+                            <button type="button" class="o_ep_secondary" t-on-click="reportCancelDelete"
+                                    t-att-disabled="workReport.loading">Cancelar</button>
+                            <button type="button" class="o_ep_confirm_delete" t-on-click="reportDelete"
+                                    t-att-disabled="workReport.loading">
+                                <t t-if="workReport.loading">Eliminando...</t>
+                                <t t-else="">Sí, eliminar</t>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </t>
+
+            <!-- Previsualización rápida y enlace al PDF QWeb definitivo. -->
+            <t t-if="this.state.active_display === 'reports_preview' and workReport.report">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Previsualización de parte">
+                    <div class="o_ep_eyebrow">VISTA PRELIMINAR</div>
+                    <h2 class="o_ep_title">Documento de trabajo</h2>
+                    <p class="o_ep_hint">Comprueba los datos y abre el PDF con el formato corporativo. Previsualizar no cierra ni modifica el borrador.</p>
+                    <a class="o_ep_primary o_ep_full_width o_ep_preview_button" t-att-href="'/hr_employee_portal/work_report/pdf/' + workReport.report.id"
+                       target="_blank" rel="noopener noreferrer" style="display: block; text-align: center; text-decoration: none; margin-bottom: 14px; padding: 12px;">
+                        <i class="fa fa-file-pdf-o me-2" aria-hidden="true"/> Abrir PDF corporativo
+                    </a>
+                    <div class="o_ep_document">
+                        <h3>PARTE DE TRABAJO DIARIO DEL CLIENTE</h3>
+                        <div class="o_ep_document_reference" t-esc="workReport.report.name"/>
+                        <div class="o_ep_document_row"><strong>PV:</strong><span t-esc="workReport.report.pv"/></div>
+                        <div class="o_ep_document_row"><strong>Cliente:</strong><span t-esc="workReport.report.customer"/></div>
+                        <div class="o_ep_document_row"><strong>Tarea:</strong><span t-esc="workReport.report.task_name"/></div>
+                        <div class="o_ep_document_row"><strong>Fecha:</strong><span t-esc="workReport.report.work_date"/></div>
+                        <div class="o_ep_document_row"><strong>Modalidad:</strong>
+                            <span t-esc="workReport.report.report_type === 'individual' ? 'Individual' : 'Colectivo'"/></div>
+                        <div class="o_ep_document_row"><strong>Vehículo:</strong>
+                            <span t-esc="workReport.report.form.vehicle_name || '—'"/></div>
+                        <div class="o_ep_document_row"><strong>Trabajo finalizado:</strong>
+                            <span t-esc="workReport.report.form.work_finished === 'yes' ? 'Sí' : workReport.report.form.work_finished === 'no' ? 'No' : 'Sin indicar'"/></div>
+                        <h4>Desplazamientos</h4>
+                        <t t-if="workReport.report.form.travel1_enabled">
+                            <div class="o_ep_document_row"><strong>Salida 1 / Llegada 1</strong>
+                                <span><t t-esc="workReport.report.form.travel1_depart || '—'"/> / <t t-esc="workReport.report.form.travel1_arrive || '—'"/></span></div>
+                            <div class="o_ep_document_row"><strong>Ruta 1</strong>
+                                <span><t t-esc="workReport.report.form.travel1_from || '—'"/> → <t t-esc="workReport.report.form.travel1_to || '—'"/></span></div>
+                        </t>
+                        <t t-if="workReport.report.form.travel2_enabled">
+                            <div class="o_ep_document_row"><strong>Salida 2 / Llegada 2</strong>
+                                <span><t t-esc="workReport.report.form.travel2_depart || '—'"/> / <t t-esc="workReport.report.form.travel2_arrive || '—'"/></span></div>
+                            <div class="o_ep_document_row"><strong>Ruta 2</strong>
+                                <span><t t-esc="workReport.report.form.travel2_from || '—'"/> → <t t-esc="workReport.report.form.travel2_to || '—'"/></span></div>
+                        </t>
+                        <t t-if="!workReport.report.form.travel1_enabled"><p class="o_ep_document_note">Sin desplazamientos.</p></t>
+                        <h4>Horarios de trabajo</h4>
+                        <div class="o_ep_document_row"><strong>Inicio 1 / Fin 1</strong>
+                            <span><t t-esc="workReport.report.form.work1_start || '—'"/> / <t t-esc="workReport.report.form.work1_end || '—'"/></span></div>
+                        <t t-if="workReport.report.form.work2_enabled">
+                            <div class="o_ep_document_row"><strong>Inicio 2 / Fin 2</strong>
+                                <span><t t-esc="workReport.report.form.work2_start || '—'"/> / <t t-esc="workReport.report.form.work2_end || '—'"/></span></div>
+                        </t>
+                        <h4>Trabajos realizados</h4>
+                        <t t-foreach="workReport.report.work_lines" t-as="line" t-key="line.id">
+                            <div class="o_ep_document_line"><strong t-esc="line.partida || '—'"/>
+                                <span t-esc="line.description"/></div>
+                        </t>
+                        <t t-if="!workReport.report.work_lines.length"><p class="o_ep_document_note">Todavía no hay trabajos descritos.</p></t>
+                        <h4>Observaciones</h4>
+                        <p class="o_ep_document_note" t-esc="workReport.report.form.observations || 'Sin observaciones.'"/>
+                        <h4>Operarios participantes</h4>
+                        <p class="o_ep_document_note" t-esc="workReport.report.participants.map((p) => p.name).join(', ')"/>
+                        <h4>Materiales instalados</h4>
+                        <t t-foreach="workReport.report.materials" t-as="row" t-key="row.id">
+                            <div class="o_ep_document_row"><strong t-esc="row.code || row.partida || 'Material'"/>
+                                <span><t t-esc="row.description"/> — <t t-esc="row.quantity"/> <t t-esc="row.unit === 'm' ? 'm' : 'uds'"/> (<t t-esc="row.origin ? row.origin.toUpperCase() : '—'"/>)</span></div>
+                        </t>
+                        <p t-if="!workReport.report.materials.length" class="o_ep_document_note">Sin materiales.</p>
+                        <h4>Albaranes asociados</h4>
+                        <t t-foreach="workReport.report.deliveries" t-as="row" t-key="row.id">
+                            <div class="o_ep_document_row"><strong t-esc="row.number"/>
+                                <span><t t-esc="row.warehouse || '—'"/> · <t t-esc="row.reference || '—'"/> · <t t-esc="row.withdrawn_by || '—'"/></span></div>
+                        </t>
+                        <p t-if="!workReport.report.deliveries.length" class="o_ep_document_note">Sin albaranes.</p>
+                        <h4>Firmas de operarios</h4>
+                        <t t-foreach="workReport.report.operator_signatures" t-as="row" t-key="row.employee_id">
+                            <div class="o_ep_signature_saved"><strong t-esc="row.name"/>
+                                <img t-if="row.image" t-att-src="row.image" alt="Firma del operario"/></div>
+                        </t>
+                        <p t-if="!workReport.report.operator_signatures.length" class="o_ep_document_note">Sin firmas de operarios.</p>
+                        <h4>Conformidad del cliente</h4>
+                        <strong t-esc="workReport.report.customer_signer || 'Sin firmante'"/>
+                        <div t-if="workReport.report.customer_signature" class="o_ep_signature_saved">
+                            <img t-att-src="workReport.report.customer_signature" alt="Firma del cliente"/>
+                        </div>
+                        <p t-else="" class="o_ep_document_note">Pendiente de firma.</p>
+                    </div>
+                    <button type="button" class="o_ep_secondary o_ep_full_width mt-3" t-on-click="kioskReturn">Volver a editar</button>
+                </section>
+            </t>
+        </xpath>
+    </t>
+
+    <t t-name="hr_employee_work_report.material_new_fields">
+        <div class="o_ep_two_fields">
+            <div><label class="o_ep_label">SKU *</label><input class="o_ep_input" maxlength="80" required="required" t-model="workReport.newMaterial.code" placeholder="SKU"/></div>
+            <div><label class="o_ep_label">Partida</label><input class="o_ep_input" maxlength="80" t-model="workReport.newMaterial.partida" placeholder="Partida"/></div>
+        </div>
+        <label class="o_ep_label">Origen</label>
+        <select class="o_ep_input" t-model="workReport.newMaterial.origin">
+            <option value="">Seleccionar origen</option><option value="op">ÓPTIMA (OP)</option>
+            <option value="al">Almacén (AL)</option><option value="fg">Furgoneta (FG)</option>
+        </select>
+        <label class="o_ep_label mt-3">Descripción</label>
+        <input class="o_ep_input" maxlength="300" t-model="workReport.newMaterial.description" placeholder="Material utilizado"/>
+        <div class="o_ep_two_fields mt-3">
+            <div><label class="o_ep_label">Cantidad *</label><input type="number" min="0.001" step="0.001" class="o_ep_input" t-model="workReport.newMaterial.quantity"/></div>
+            <div><label class="o_ep_label">Unidad</label><select class="o_ep_input" t-model="workReport.newMaterial.unit">
+                <option value="ud">Unidades</option><option value="m">Metros</option></select></div>
+        </div>
+        <button type="button" class="o_ep_secondary o_ep_full_width o_ep_add_line" t-on-click="() => this.reportAddExtra('material')"
+                t-att-disabled="workReport.loading"><i class="fa fa-plus me-2"/> Añadir material</button>
+    </t>
+    <t t-name="hr_employee_work_report.material_existing_fields">
+        <div class="o_ep_two_fields"><div><label class="o_ep_label">SKU *</label><input maxlength="80" class="o_ep_input" t-model="row.code" t-on-input="() => this.reportExtraChanged('material', row)"/></div>
+        <div><label class="o_ep_label">Partida</label><input maxlength="80" class="o_ep_input" t-model="row.partida" t-on-input="() => this.reportExtraChanged('material', row)"/></div></div>
+        <label class="o_ep_label">Origen</label><select class="o_ep_input" t-model="row.origin" t-on-change="() => this.reportExtraChanged('material', row)">
+            <option value="">Sin origen</option><option value="op">ÓPTIMA (OP)</option><option value="al">Almacén (AL)</option><option value="fg">Furgoneta (FG)</option>
+        </select>
+        <label class="o_ep_label mt-3">Descripción</label><input maxlength="300" class="o_ep_input" t-model="row.description" t-on-input="() => this.reportExtraChanged('material', row)"/>
+        <div class="o_ep_two_fields mt-3"><div><label class="o_ep_label">Cantidad</label><input type="number" min="0.001" step="0.001" class="o_ep_input" t-model="row.quantity" t-on-input="() => this.reportExtraChanged('material', row)"/></div>
+        <div><label class="o_ep_label">Unidad</label><select class="o_ep_input" t-model="row.unit" t-on-change="() => this.reportExtraChanged('material', row)">
+            <option value="ud">Unidades</option><option value="m">Metros</option></select></div></div>
+    </t>
+    <t t-name="hr_employee_work_report.delivery_new_fields">
+        <label class="o_ep_label">Almacén</label><input class="o_ep_input" maxlength="120" t-model="workReport.newDelivery.warehouse"/>
+        <label class="o_ep_label mt-3">Número de albarán *</label><input class="o_ep_input" maxlength="120" t-model="workReport.newDelivery.number"/>
+        <label class="o_ep_label mt-3">Material retirado por</label><input class="o_ep_input" maxlength="160" t-model="workReport.newDelivery.withdrawn_by"/>
+        <label class="o_ep_label mt-3">Referencia</label><input class="o_ep_input" maxlength="160" t-model="workReport.newDelivery.reference"/>
+        <button type="button" class="o_ep_secondary o_ep_full_width o_ep_add_line" t-on-click="() => this.reportAddExtra('delivery')"
+                t-att-disabled="workReport.loading"><i class="fa fa-plus me-2"/> Añadir albarán</button>
+    </t>
+    <t t-name="hr_employee_work_report.delivery_existing_fields">
+        <label class="o_ep_label">Almacén</label><input class="o_ep_input" maxlength="120" t-model="row.warehouse" t-on-input="() => this.reportExtraChanged('delivery', row)"/>
+        <label class="o_ep_label mt-3">Número de albarán</label><input class="o_ep_input" maxlength="120" t-model="row.number" t-on-input="() => this.reportExtraChanged('delivery', row)"/>
+        <label class="o_ep_label mt-3">Material retirado por</label><input class="o_ep_input" maxlength="160" t-model="row.withdrawn_by" t-on-input="() => this.reportExtraChanged('delivery', row)"/>
+        <label class="o_ep_label mt-3">Referencia</label><input class="o_ep_input" maxlength="160" t-model="row.reference" t-on-input="() => this.reportExtraChanged('delivery', row)"/>
+    </t>
+    <t t-name="hr_employee_work_report.signature_fields">
+        <h3 class="o_ep_section_title">Tu firma de operario</h3>
+        <p class="o_ep_micro">Cada operario firma únicamente por sí mismo. La firma se puede volver a dibujar durante el día.</p>
+        <p t-if="this.reportHasMySignature()" class="o_ep_signature_status"><i class="fa fa-check-circle"/> Tu firma está guardada.</p>
+        <canvas id="o_ep_signature_operator" class="o_ep_signature_canvas" width="560" height="200" aria-label="Dibuja tu firma de operario"
+                t-on-pointerdown="reportSignatureStart" t-on-pointermove="reportSignatureMove"
+                t-on-pointerup="reportSignatureEnd" t-on-pointercancel="reportSignatureEnd"/>
+        <div class="o_ep_signature_actions">
+            <button type="button" class="o_ep_secondary" t-on-click="() => this.reportSignatureClear('operator')">Limpiar</button>
+            <button type="button" class="o_ep_primary" t-on-click="() => this.reportSignatureSave('operator')" t-att-disabled="workReport.loading">Guardar mi firma</button>
+        </div>
+        <button type="button" t-if="this.reportHasMySignature()" class="o_ep_small_delete" t-on-click="() => this.reportSignatureSave('operator', true)">
+            Borrar mi firma guardada</button>
+        <h3 class="o_ep_section_title">Conformidad del cliente</h3>
+        <label class="o_ep_label">Nombre de la persona que firma</label>
+        <input class="o_ep_input" maxlength="160" placeholder="Nombre y apellidos" t-model="workReport.customerSigner"/>
+        <p t-if="workReport.report.customer_signed" class="o_ep_signature_status"><i class="fa fa-check-circle"/> Firma del cliente guardada.</p>
+        <canvas id="o_ep_signature_customer" class="o_ep_signature_canvas" width="560" height="200" aria-label="Dibuja la firma del cliente"
+                t-on-pointerdown="reportSignatureStart" t-on-pointermove="reportSignatureMove"
+                t-on-pointerup="reportSignatureEnd" t-on-pointercancel="reportSignatureEnd"/>
+        <div class="o_ep_signature_actions">
+            <button type="button" class="o_ep_secondary" t-on-click="() => this.reportSignatureClear('customer')">Limpiar</button>
+            <button type="button" class="o_ep_primary" t-on-click="() => this.reportSignatureSave('customer')" t-att-disabled="workReport.loading">Guardar firma cliente</button>
+        </div>
+        <button type="button" t-if="workReport.report.customer_signed" class="o_ep_small_delete" t-on-click="() => this.reportSignatureSave('customer', true)">Borrar firma del cliente</button>
+    </t>
+</templates>

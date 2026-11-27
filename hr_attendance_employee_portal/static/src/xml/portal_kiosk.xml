@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <!-- Reponer parte del espacio entre logo y fecha sin alterar la cabecera general. -->
+    <t t-name="hr_attendance_employee_portal.personal_company_header_spacing"
+       t-inherit="hr_attendance.companyHeader"
+       t-inherit-mode="extension">
+        <xpath expr="//img[contains(@class, 'o_hr_attendance_kiosk_company_image')]" position="after">
+            <span class="o_ep_logo_date_spacer" aria-hidden="true"/>
+        </xpath>
+    </t>
+    <t t-name="hr_attendance_employee_portal.kiosk_extension"
+       t-inherit="hr_attendance.public_kiosk_app"
+       t-inherit-mode="extension">
+        <xpath expr="//CardLayout" position="inside">
+            <t t-if="this.state.active_display === 'portal_menu'">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Menú del empleado">
+                    <div class="o_ep_eyebrow">PORTAL DEL EMPLEADO</div>
+                    <h2 class="o_ep_title">Hola, <t t-esc="portalState.employeeName"/></h2>
+                    <p class="o_ep_hint">¿Qué quieres hacer?</p>
+                    <div class="o_ep_action_grid">
+                        <button class="o_ep_action" t-on-click="portalAttend" type="button">
+                            <i class="fa fa-clock-o o_ep_action_icon" aria-hidden="true"/>
+                            <span class="o_ep_action_name">Fichar</span>
+                            <span class="o_ep_action_detail">Entrada o salida</span>
+                        </button>
+                        <button class="o_ep_action" t-on-click="portalChooseWorkReport" type="button">
+                            <i class="fa fa-clipboard o_ep_action_icon" aria-hidden="true"/>
+                            <span class="o_ep_action_name">Parte de trabajo</span>
+                            <span class="o_ep_action_detail">Crear o editar partes</span>
+                        </button>
+                    </div>
+                </section>
+            </t>
+            <t t-if="this.state.active_display === 'portal_pin'">
+                <section class="o_ep_mobile_card mx-auto" aria-label="Identificación del portal">
+                    <div class="o_ep_eyebrow">ACCESO SEGURO</div>
+                    <h2 class="o_ep_title">Introduce tu PIN</h2>
+                    <p class="o_ep_hint">Este acceso no registra una entrada ni una salida.</p>
+                    <label class="o_ep_label" for="o_ep_pin">PIN del empleado</label>
+                    <input id="o_ep_pin" class="o_ep_input" type="password" inputmode="numeric"
+                           autocomplete="off" maxlength="32" placeholder="Tu PIN"
+                           t-model="portalState.pin"/>
+                    <p t-if="portalState.error" class="o_ep_error" role="alert"><t t-esc="portalState.error"/></p>
+                    <button class="o_ep_primary" type="button" t-on-click="portalPinSubmit"
+                            t-att-disabled="portalState.loading || !portalState.pin">
+                        <t t-if="portalState.loading">Comprobando...</t>
+                        <t t-else="">Acceder a partes <i class="fa fa-arrow-right ms-2"/></t>
+                    </button>
+                    <button class="o_ep_text_button" type="button" t-on-click="kioskReturn">Volver al menú</button>
+                </section>
+            </t>
+        </xpath>
+    </t>
+</templates>

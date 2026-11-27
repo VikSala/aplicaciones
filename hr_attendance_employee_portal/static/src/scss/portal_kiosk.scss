@@ -1,0 +1,56 @@
+/* Formularios mobile-first embebidos en el CardLayout del quiosco Odoo 18. */
+.o_ep_mobile_card {
+    width: 100%;
+    max-width: 440px;
+    padding: 18px 15px 30px;
+    color: #17212b;
+    text-align: left;
+}
+.o_ep_eyebrow { color: #687789; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em; margin-bottom: 9px; }
+.o_ep_title { font-size: 1.4rem; line-height: 1.2; font-weight: 750; margin: 0 0 10px; }
+.o_ep_hint { color: #657284; font-size: 0.92rem; line-height: 1.5; margin: 0 0 20px; }
+.o_ep_action_grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.o_ep_action { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-align: left; padding: 20px 14px; min-height: 152px; background: white; border: 1px solid #dde3e9; border-radius: 16px; color: #14202d; box-shadow: 0 3px 12px rgba(13,33,54,.055); }
+.o_ep_action:hover, .o_ep_action:focus-visible { border-color: #52738b; background: #f7f9fc; }
+.o_ep_action_icon { font-size: 1.5rem; color: #345b72; }
+.o_ep_action_name { font-size: 1rem; font-weight: 700; }
+.o_ep_action_detail { font-size: .79rem; color: #647184; }
+.o_ep_label { display: block; font-weight: 650; margin-bottom: 8px; }
+.o_ep_input { width: 100%; min-height: 51px; border-radius: 12px; border: 1px solid #cbd3de; padding: 12px 13px; background: white; color: #17212b; font-size: 16px; }
+.o_ep_input:focus { outline: 2px solid #7791ad; outline-offset: 1px; }
+.o_ep_primary { width: 100%; border: 0; color: #fff; font-weight: 700; background: #244b64; border-radius: 12px; min-height: 52px; padding: 12px 18px; margin-top: 17px; }
+.o_ep_primary:disabled { opacity: .52; }
+.o_ep_secondary { background: white; border: 1px solid #cdd7de; color: #263b4b; padding: 11px 14px; border-radius: 12px; min-height: 48px; font-weight: 600; }
+.o_ep_text_button { display: block; background: transparent; border: none; text-align: center; color: #41576e; padding: 13px; margin: 12px auto 0; min-height: 44px; }
+.o_ep_error { background: #fff1f1; border: 1px solid #f1c2c2; color: #9a2424; border-radius: 10px; padding: 11px; margin-top: 12px; font-size: .87rem; }
+@media (min-width: 480px) { .o_ep_title { font-size: 1.85rem; } }
+@media (max-width: 360px) { .o_ep_action_grid { grid-template-columns: 1fr; } .o_ep_action { min-height: 108px; } }
+
+/* Imagen centrada en el enlace personal. Se mantiene fuera del flujo
+   para no desplazar el reloj ni cambiar la cabecera de documentos. */
+.o_hr_attendance_kiosk_company_image[src*="/hr_attendance_employee_portal/static/src/img/optima_portal.png"] {
+    position: absolute;
+    z-index: 1;
+    top: 2px;
+    left: 50vw;
+    width: auto;
+    height: 52px;
+    max-width: 132px;
+    object-fit: contain;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+/* Odoo dibuja el reloj debajo del logo en hr_attendance.companyHeader.
+   Al posicionar la imagen absolutamente, su altura ya no ocupa espacio en
+   el flujo y la fecha sube demasiado. El separador recupera 16px SOLO
+   cuando se muestra el logo personal (el quiosco general no cambia). */
+.o_ep_logo_date_spacer {
+    display: none;
+}
+.o_hr_attendance_kiosk_company_image[src*="/hr_attendance_employee_portal/static/src/img/optima_portal.png"] + .o_ep_logo_date_spacer {
+    display: block;
+    height: 16px;
+    flex: 0 0 16px;
+    pointer-events: none;
+}

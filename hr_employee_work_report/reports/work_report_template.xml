@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="paperformat_employee_work_report" model="report.paperformat">
+        <field name="name">ÓPTIMA - Parte de trabajo A4</field>
+        <field name="default" eval="False"/>
+        <field name="format">A4</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">11</field>
+        <field name="margin_bottom">11</field>
+        <field name="margin_left">12</field>
+        <field name="margin_right">12</field>
+        <field name="header_line" eval="False"/>
+        <field name="header_spacing">0</field>
+        <field name="dpi">90</field>
+    </record>
+
+    <record id="action_report_employee_work_report" model="ir.actions.report">
+        <field name="name">Parte de trabajo ÓPTIMA</field>
+        <field name="model">employee.work.report</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">hr_employee_work_report.report_employee_work_report_document</field>
+        <field name="report_file">hr_employee_work_report.report_employee_work_report_document</field>
+        <field name="binding_model_id" ref="model_employee_work_report"/>
+        <field name="binding_type">report</field>
+        <field name="paperformat_id" ref="paperformat_employee_work_report"/>
+        <field name="print_report_name">'Parte_%s' % (object.name.replace('/', '-'))</field>
+    </record>
+
+    <template id="report_employee_work_report_document">
+        <t t-call="web.html_container">
+            <style type="text/css">
+                /* Estilos compatibles con wkhtmltopdf utilizado por Odoo 18. */
+                .optima-report { font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #222; }
+                .optima-report h2 { text-align: center; font-size: 16px; font-weight: bold; margin: 1mm 0 4mm 0; text-transform: uppercase; }
+                .optima-report .sheet-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+                .optima-report .sheet-table td, .optima-report .sheet-table th {
+                    border: 1px solid #242424; padding: 5px 6px; vertical-align: top;
+                    white-space: normal; word-wrap: break-word; overflow-wrap: break-word;
+                }
+                .optima-report .sheet-table th { background: #f9cd56; text-transform: uppercase; font-size: 10px; font-weight: bold; text-align: center; }
+                .optima-report .small { font-size: 9px; color: #555; }
+                .optima-report .top-label { font-weight: bold; font-size: 10px; }
+                .optima-report .top-space { margin-top: 5mm; }
+                /* Evitamos float: right para que la tarea, los nombres y los vehículos largos se adapten. */
+                .optima-report .meta-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 2mm; }
+                .optima-report .meta-table td {
+                    border-bottom: 1px solid #222; vertical-align: top; padding: 4px 5px 4px 0;
+                    font-size: 10px; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;
+                }
+                .optima-report .task-value { display: inline; white-space: normal; word-wrap: break-word; overflow-wrap: anywhere; }
+                .optima-report .section-title { background: #f9cd56; border: 1px solid #222; text-align: center; font-weight: bold; text-transform: uppercase; padding: 4px; margin-top: 6mm; }
+                .optima-report .note-box { min-height: 35mm; border: 1px solid #222; padding: 6px; white-space: pre-wrap; word-wrap: break-word; }
+                .optima-report .doc-head { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 3mm; }
+                .optima-report .doc-head td { vertical-align: middle; word-wrap: break-word; }
+                .optima-report .logo { max-width: 39mm; max-height: 23mm; width: auto; height: auto; }
+                .optima-report .num-box { border: 1px solid #222; padding: 6px; font-size: 12px; font-weight: bold; }
+                /* Cada firma tiene su propio recuadro y no invade la siguiente. */
+                .optima-report .signature-section { margin-top: 7mm; }
+                .optima-report .signature-heading { font-size: 11px; font-weight: bold; margin: 4mm 0 2mm; }
+                .optima-report .signature-card { border: 1px solid #333; margin: 0 0 3mm 0; page-break-inside: avoid; }
+                .optima-report .signature-graphic { height: 21mm; line-height: 21mm; text-align: center; overflow: hidden; }
+                .optima-report .signature-graphic img {
+                    display: inline-block; max-height: 18mm; max-width: 95%; width: auto;
+                    height: auto; vertical-align: middle;
+                }
+                .optima-report .signature-caption {
+                    padding: 3px 6px; min-height: 6mm; border-top: 1px solid #bbb;
+                    font-size: 9px; color: #333; white-space: normal; word-wrap: break-word;
+                }
+                .optima-report .print-note { font-size: 8px; color: #777; margin-top: 5mm; }
+                /* La segunda sección comienza en una nueva hoja, incluso si las firmas crecen. */
+                .optima-report.report-second-page { page-break-before: always; }
+            </style>
+            <t t-foreach="docs" t-as="o">
+                <!-- Página 1: datos, desplazamientos, trabajos y firmas. -->
+                <div class="page optima-report">
+                    <h2>PARTE DE TRABAJO DIARIO DEL CLIENTE</h2>
+                    <table class="doc-head">
+                        <tr>
+                            <td style="width: 53%;">
+                                <div class="num-box"><span>PV: </span><span t-esc="o.order_id.name"/></div>
+                                <div class="small" style="padding-top: 4px;">Parte interno: <span t-esc="o.name"/></div>
+                            </td>
+                            <td style="width: 24%; padding-left: 8px;">
+                                <div class="small">Revisado por:</div>
+                                <div style="border: 1px solid #555; min-height: 19px;"><span t-esc="o.reviewed_by_id.name or ' '"/></div>
+                                <div class="small">Fecha revisión:</div>
+                                <div style="border: 1px solid #555; min-height: 19px;"><span t-esc="o.review_date or ' '"/></div>
+                            </td>
+                            <td style="width: 23%; text-align: right;">
+                                <!-- Reutilizamos el logo del portal, incrustado en base64 para el PDF. -->
+                                <img t-att-src="o._report_logo_data_uri()" class="logo" alt="ÓPTIMA"/>
+                            </td>
+                        </tr>
+                    </table>
+                    <table class="meta-table">
+                        <tr>
+                            <td style="width: 70%;"><span class="top-label">Cliente: </span><span t-esc="o.customer_id.name"/></td>
+                            <td style="width: 30%;"><span class="top-label">Fecha: </span><span t-esc="o.work_date"/></td>
+                        </tr>
+                        <tr>
+                            <td><span class="top-label">Operario/s: </span><span t-esc="', '.join(o.participant_ids.mapped('name'))"/></td>
+                            <td><span class="top-label">Vehículo: </span><span t-esc="o.vehicle_name or '-'"/></td>
+                        </tr>
+                        <tr>
+                            <td colspan="2"><span class="top-label">Trabajo finalizado: </span>
+                                <strong t-esc="'SÍ' if o.work_finished == 'yes' else 'NO' if o.work_finished == 'no' else 'Sin indicar'"/>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td colspan="2"><span class="top-label">Tarea: </span>
+                                <span class="task-value" t-esc="o.task_id.name or '-'"/>
+                            </td>
+                        </tr>
+                    </table>
+                    <table class="sheet-table top-space">
+                        <thead><tr>
+                            <th style="width: 25%;">Salida 1</th><th style="width: 25%;">Llegada 1</th>
+                            <th style="width: 25%;">Salida 2</th><th style="width: 25%;">Llegada 2</th>
+                        </tr></thead>
+                        <tbody>
+                            <tr><td t-esc="o.travel1_depart if o.travel1_enabled else '-'"/>
+                                <td t-esc="o.travel1_arrive if o.travel1_enabled else '-'"/>
+                                <td t-esc="o.travel2_depart if o.travel2_enabled else '-'"/>
+                                <td t-esc="o.travel2_arrive if o.travel2_enabled else '-'"/></tr>
+                            <tr><td>Ubicación: <span t-esc="o.travel1_from if o.travel1_enabled else '-'"/></td>
+                                <td>Destino: <span t-esc="o.travel1_to if o.travel1_enabled else '-'"/></td>
+                                <td>Ubicación: <span t-esc="o.travel2_from if o.travel2_enabled else '-'"/></td>
+                                <td>Destino: <span t-esc="o.travel2_to if o.travel2_enabled else '-'"/></td></tr>
+                            <tr><td>Inicio 1: <strong t-esc="o.work1_start or '-'"/></td>
+                                <td>Fin 1: <strong t-esc="o.work1_end or '-'"/></td>
+                                <td>Inicio 2: <strong t-esc="o.work2_start if o.work2_enabled else '-'"/></td>
+                                <td>Fin 2: <strong t-esc="o.work2_end if o.work2_enabled else '-'"/></td></tr>
+                        </tbody>
+                    </table>
+                    <table class="sheet-table top-space">
+                        <thead><tr><th style="width: 22%;">Partidas</th><th>Descripción de trabajos realizados</th></tr></thead>
+                        <tbody>
+                            <t t-foreach="o.work_line_ids" t-as="ln">
+                                <tr><td t-esc="ln.partida or '-'"/><td style="white-space: pre-wrap;" t-esc="ln.description or '-'"/></tr>
+                            </t>
+                            <tr t-if="not o.work_line_ids"><td>-</td><td>Sin trabajos indicados</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="signature-section">
+                        <div class="signature-heading">Conforme cliente</div>
+                        <div class="signature-card">
+                            <div class="signature-graphic">
+                                <img t-if="o.customer_signature" t-att-src="image_data_uri(o.customer_signature)" alt="Firma del cliente"/>
+                                <span class="small" t-if="not o.customer_signature">Firma pendiente</span>
+                            </div>
+                            <div class="signature-caption" t-esc="o.customer_signer or 'Pendiente'"/>
+                        </div>
+                        <div class="signature-heading">Firma de los operarios</div>
+                        <!-- Un recuadro por participante: si hay más operarios, la sección crece hacia abajo. -->
+                        <t t-foreach="o.participant_ids.sorted('name')" t-as="employee">
+                            <t t-set="sg" t-value="o.signature_ids.filtered(lambda row: row.employee_id.id == employee.id and row.signature)[:1]"/>
+                            <div class="signature-card">
+                                <div class="signature-graphic">
+                                    <img t-if="sg" t-att-src="image_data_uri(sg.signature)" t-att-alt="'Firma de %s' % employee.name"/>
+                                    <span class="small" t-if="not sg">Firma pendiente</span>
+                                </div>
+                                <div class="signature-caption" t-esc="employee.name"/>
+                            </div>
+                        </t>
+                        <div class="small" t-if="not o.participant_ids">Sin operarios asociados.</div>
+                    </div>
+                </div>
+                <!-- Página 2: materiales, albaranes y observaciones, como el original. -->
+                <div class="page optima-report report-second-page">
+                    <h2>PARTE DE TRABAJO DIARIO DEL CLIENTE</h2>
+                    <div class="small">PV: <strong t-esc="o.order_id.name"/> · Parte: <span t-esc="o.name"/> · Fecha: <span t-esc="o.work_date"/></div>
+                    <div class="section-title">Materiales instalados</div>
+                    <table class="sheet-table">
+                        <thead><tr>
+                            <th style="width: 16%;">SKU</th><th style="width: 11%;">Partida</th><th style="width: 11%;">Origen</th>
+                            <th style="width: 43%;">Descripción</th><th style="width: 19%;">Uds / metros</th>
+                        </tr></thead>
+                        <tbody>
+                            <t t-foreach="o.material_ids" t-as="mat">
+                                <tr>
+                                    <td t-esc="mat.code or '-'"/><td t-esc="mat.partida or '-'"/>
+                                    <td t-esc="mat.origin.upper() if mat.origin else '-'"/>
+                                    <td t-esc="mat.description or '-'"/>
+                                    <td><span t-esc="mat.quantity"/> <span t-esc="'m' if mat.unit == 'm' else 'uds'"/></td>
+                                </tr>
+                            </t>
+                            <tr t-if="not o.material_ids"><td>-</td><td>-</td><td>-</td><td>Sin materiales indicados</td><td>-</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="section-title" style="margin-top: 3mm;">Origen</div>
+                    <table class="sheet-table"><tr>
+                        <td>ÓPTIMA: <strong>OP</strong></td><td>ALMACÉN: <strong>AL</strong></td><td>FURGONETA: <strong>FG</strong></td>
+                    </tr></table>
+                    <div class="section-title">Albaranes asociados al parte de trabajo</div>
+                    <table class="sheet-table">
+                        <thead><tr><th>Almacén</th><th>Nº albarán</th><th>Material retirado por</th><th>Referencia</th></tr></thead>
+                        <tbody>
+                            <t t-foreach="o.delivery_ids" t-as="dl">
+                                <tr><td t-esc="dl.warehouse or '-'"/><td t-esc="dl.number or '-'"/>
+                                    <td t-esc="dl.withdrawn_by or '-'"/><td t-esc="dl.reference or '-'"/></tr>
+                            </t>
+                            <tr t-if="not o.delivery_ids"><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="section-title">Observaciones</div>
+                    <div class="note-box" t-esc="o.observations or ''"/>
+                    <div class="print-note">Documento generado a partir del parte de trabajo ÓPTIMA. El borrador se puede previsualizar sin cerrarlo.</div>
+                </div>
+            </t>
+        </t>
+    </template>
+</odoo>
