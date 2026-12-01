@@ -3,6 +3,13 @@
 import re
 import base64
 import binascii
+import hashlib
+import json
+import os
+import secrets
+from pathlib import Path
+from werkzeug.wsgi import wrap_file
+from odoo.http import Response
 from odoo import fields
 
 from odoo import http
@@ -10,7 +17,11 @@ from odoo.http import request
 from odoo.osv import expression
 
 from odoo.addons.hr_attendance_employee_portal.controllers.main import authorized_employee
-from odoo.addons.hr_employee_work_report.models.work_report import current_work_date
+from odoo.addons.hr_employee_work_report.models.work_report import current_work_date, close_deadline_utc
+from odoo.addons.hr_employee_work_report.models.settings import configured_close_time
+from odoo.addons.hr_employee_work_report.models.media import (
+    EXT_MIME, MAX_FILES, MAX_TOTAL, MAX_FILE_SIZE, _valid_magic, staging_path,
+)
 
 
 def _reply_error(message, code="error"):
@@ -79,7 +90,10 @@ def _report_data(report, include_images=True):
         "deliveries": [_delivery_data(row) for row in report.delivery_ids.sorted("sequence")],
         "work_date": str(report.work_date),
         "state": report.state,
-        "editable": report.state == "draft" and report.work_date == current_work_date(),
+        "editable": report._portal_editable(),
+        "media": [{"id": m.id, "name": m.name, "size": m.size_bytes,
+                   "mimetype": m.mimetype, "state": m.state}
+                  for m in report.media_ids.sorted("id")],
         "form": {
             **{f: report[f] or "" for f in (*TEXT_FIELDS.keys(), *TIME_FIELDS)},
             **{f: bool(report[f]) for f in BOOL_FIELDS},
@@ -110,7 +124,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if not report:
             return None, _reply_error("No tienes acceso a este parte.", "forbidden")
         # Bloqueo efectivo por fecha en el servidor, no depende de ejecutar ir.cron.
-        if report.state != "draft" or report.work_date != current_work_date():
+        if not report._portal_editable():
             return None, _reply_error("Este parte ya no es editable.", "expired")
         return report, None
 
@@ -176,6 +190,7 @@ class EmployeeWorkReportPortal(http.Controller):
             ("work_date", "=", current_work_date()),
             ("state", "=", "draft"),
         ], order="id desc", limit=100)
+        reports = reports.filtered(lambda row: row._portal_editable())
         return {"ok": True, "reports": [_report_data(report, include_images=False) for report in reports]}
 
     @http.route("/hr_employee_portal/work_report/create", type="json", auth="public")
@@ -188,6 +203,9 @@ class EmployeeWorkReportPortal(http.Controller):
         order, task, err = self._check_order_task(order_id, task_id)
         if err:
             return err
+        deadline = close_deadline_utc(current_work_date(), configured_close_time(request.env))
+        if fields.Datetime.now() >= deadline:
+            return _reply_error("El horario de cierre de hoy ya ha pasado. No se pueden abrir nuevos partes.", "expired")
         report = request.env["employee.work.report"].sudo().create({
             "employee_id": employee.id,
             "participant_ids": [(6, 0, [employee.id])],
@@ -499,7 +517,7 @@ class EmployeeWorkReportPortal(http.Controller):
         report = request.env["employee.work.report"].sudo().search([
             ("id", "=", report_id), ("participant_ids", "in", [employee.id]),
         ], limit=1)
-        if not report:
+        if not report or not report._portal_editable():
             return request.not_found()
         # La previsualización no archiva, no cierra y no genera horas.
         try:
@@ -519,6 +537,140 @@ class EmployeeWorkReportPortal(http.Controller):
             ("Cache-Control", "no-store, private"),
             ("X-Content-Type-Options", "nosniff"),
         ])
+
+
+    @http.route("/hr_employee_portal/work_report/media/token", type="json", auth="public")
+    def media_upload_token(self, report_id=None):
+        employee, err = self._employee_or_error()
+        if err: return err
+        report, err = self._editable_report(employee, report_id)
+        if err: return err
+        return {"ok": True, "csrf_token": request.csrf_token()}
+
+    @staticmethod
+    def _media_http_response(result, status=200):
+        response = request.make_response(json.dumps(result, ensure_ascii=False), headers=[
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+        ])
+        response.status_code = status
+        return response
+
+    @http.route("/hr_employee_portal/work_report/media/upload", type="http", auth="public",
+                methods=["POST"], csrf=True)
+    def media_upload(self, **kwargs):
+        """Multipart a disco privado; un fichero por solicitud, sin ir.attachment."""
+        employee, err = self._employee_or_error()
+        if err: return self._media_http_response(err, 403)
+        report, err = self._editable_report(employee, kwargs.get("report_id"))
+        if err: return self._media_http_response(err, 403)
+        upload = request.httprequest.files.get("file")
+        if not upload or not upload.filename:
+            return self._media_http_response(_reply_error("Selecciona un archivo multimedia."), 400)
+        name = os.path.basename(upload.filename.replace("\\", "/")).strip()
+        name = "".join(c for c in name if ord(c) >= 32 and c not in "\x7f\r\n")[:180]
+        if not name or len(name.encode("utf-8")) > 240:
+            return self._media_http_response(_reply_error("Nombre de archivo no válido."), 400)
+        ext = Path(name).suffix.lower()
+        mime = EXT_MIME.get(ext)
+        if not mime:
+            return self._media_http_response(_reply_error("Solo se admiten imágenes, vídeos y audios."), 400)
+        media_model = request.env["employee.work.report.media"].sudo()
+        # Comprobación inicial sin bloquear el parte durante la transferencia:
+        # el bloqueo se toma al FINAL, antes de registrar metadatos.
+        rows = report.media_ids
+        if len(rows) >= MAX_FILES or sum(rows.mapped("size_bytes")) >= MAX_TOTAL:
+            return self._media_http_response(_reply_error("Has alcanzado el límite de adjuntos del parte."), 400)
+        key = secrets.token_hex(16)
+        source = staging_path(request.env.cr.dbname, key)
+        size = 0
+        sha1 = hashlib.sha1()
+        sha256 = hashlib.sha256()
+        try:
+            with os.fdopen(os.open(source, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as handle:
+                head = b""
+                while True:
+                    block = upload.stream.read(1024 * 1024)
+                    if not block: break
+                    if len(head) < 32: head = (head + block)[:32]
+                    size += len(block)
+                    if size > MAX_FILE_SIZE or size + sum(rows.mapped("size_bytes")) > MAX_TOTAL:
+                        raise ValueError("El archivo supera el límite (200 MB por archivo; 1 GB por parte).")
+                    sha1.update(block)
+                    sha256.update(block)
+                    handle.write(block)
+                handle.flush()
+            if not size or not _valid_magic(ext, head):
+                raise ValueError("El contenido no coincide con un archivo multimedia compatible.")
+            # Bloquear solo mientras se comprueba la cuota definitiva y se
+            # crea la fila: dos operarios pueden subir archivos en paralelo
+            # sin dejar la tarea de cierre nocturno bloqueada minutos.
+            request.env.cr.execute("SELECT id FROM employee_work_report WHERE id=%s FOR UPDATE", (report.id,))
+            report.invalidate_recordset(["state", "deadline_at", "media_ids"])
+            if not report._portal_editable():
+                raise ValueError("La hora de cierre ha llegado durante la subida.")
+            existing = media_model.search([("report_id", "=", report.id)])
+            if len(existing) >= MAX_FILES or size + sum(existing.mapped("size_bytes")) > MAX_TOTAL:
+                raise ValueError("Has alcanzado el límite de adjuntos del parte.")
+            created = media_model.create({
+                "report_id": report.id, "name": name, "mimetype": mime,
+                "size_bytes": size, "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
+                "temp_key": key, "uploaded_by_id": employee.id,
+            })
+            return self._media_http_response({"ok": True, "media": {
+                "id": created.id, "name": created.name, "size": created.size_bytes,
+                "mimetype": created.mimetype, "state": created.state,
+            }})
+        except (ValueError, OSError) as exc:
+            source.unlink(missing_ok=True)
+            return self._media_http_response(_reply_error(str(exc)), 400)
+        except Exception:
+            source.unlink(missing_ok=True)
+            raise
+
+    @http.route("/hr_employee_portal/work_report/media/delete", type="json", auth="public")
+    def media_delete(self, report_id=None, media_id=None):
+        employee, err = self._employee_or_error()
+        if err: return err
+        report, err = self._editable_report(employee, report_id)
+        if err: return err
+        if type(media_id) is not int or media_id <= 0:
+            return _reply_error("Archivo no válido.")
+        row = report.media_ids.filtered(lambda m: m.id == media_id)[:1]
+        if not row:
+            return _reply_error("El archivo no pertenece al parte.", "forbidden")
+        if row.state not in ("pending", "error"):
+            return _reply_error("El archivo ya no se puede eliminar desde el portal.")
+        row.unlink()
+        return {"ok": True}
+
+    @http.route("/hr_employee_portal/work_report/media/view/<int:report_id>/<int:media_id>",
+                type="http", auth="public", methods=["GET"], csrf=False)
+    def media_view(self, report_id, media_id):
+        employee = authorized_employee()
+        if not employee:
+            return request.not_found()
+        row = request.env["employee.work.report.media"].sudo().search([
+            ("id", "=", media_id), ("report_id", "=", report_id),
+            ("report_id.participant_ids", "in", [employee.id]),
+        ], limit=1)
+        if not row or not row.report_id._portal_editable() or not row.temp_key:
+            return request.not_found()
+        try:
+            source = staging_path(request.env.cr.dbname, row.temp_key)
+            if not source.is_file(): return request.not_found()
+            stream = open(source, "rb")
+        except (ValueError, OSError):
+            return request.not_found()
+        # Los formatos admitidos son solo multimedia; no SVG/HTML/scripts.
+        return Response(
+            wrap_file(request.httprequest.environ, stream), mimetype=row.mimetype,
+            direct_passthrough=True, headers=[
+                ("Content-Length", str(row.size_bytes)),
+                ("Content-Disposition", "inline"), ("Cache-Control", "no-store, private"),
+                ("X-Content-Type-Options", "nosniff"),
+            ],
+        )
 
 
 

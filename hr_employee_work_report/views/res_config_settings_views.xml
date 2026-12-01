@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_work_report_closing" model="ir.ui.view">
+        <field name="name">res.config.settings.work.report.closing</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base_setup.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='general_settings']" position="inside">
+                <block title="Partes de trabajo ÓPTIMA" name="optima_work_report_settings">
+                    <setting string="Hora de cierre automático" id="optima_work_report_close_time"
+                             help="Hora local de Madrid (HH:MM). Por defecto 00:00. Solo afecta a partes nuevos, no a borradores existentes.">
+                        <field name="work_report_close_time" placeholder="00:00"/>
+                        <div class="text-muted mt8">Al cerrar: se bloquean cambios y comienza la cola de subida de adjuntos a S3, de uno en uno. Zona horaria Europe/Madrid.</div>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

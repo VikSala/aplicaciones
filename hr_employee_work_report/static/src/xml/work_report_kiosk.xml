@@ -5,7 +5,7 @@
         <xpath expr="//CardLayout" position="inside">
             <!-- Lista de borradores personales de hoy -->
             <t t-if="this.state.active_display === 'reports_home'">
-                <section class="o_ep_mobile_card mx-auto" aria-label="Partes de trabajo">
+                <section class="o_ep_mobile_card o_ep_report_screen mx-auto" aria-label="Partes de trabajo">
                     <div class="o_ep_eyebrow">MI JORNADA</div>
                     <h2 class="o_ep_title">Partes de trabajo</h2>
                     <p class="o_ep_hint">Crea un parte o continúa editando los borradores de hoy.</p>
@@ -34,7 +34,7 @@
 
             <!-- Creación: una pregunta (o pequeño bloque) por pantalla -->
             <t t-if="this.state.active_display === 'reports_create'">
-                <section class="o_ep_mobile_card mx-auto" aria-label="Cuestionario de parte de trabajo">
+                <section class="o_ep_mobile_card o_ep_report_screen mx-auto" aria-label="Cuestionario de parte de trabajo">
                     <div class="o_ep_wizard_heading">
                         <span class="o_ep_eyebrow">NUEVO PARTE DE TRABAJO</span>
                         <span class="o_ep_wizard_counter">Paso <t t-esc="this.reportWizardIndex()"/> de <t t-esc="this.reportWizardSteps().length"/></span>
@@ -297,6 +297,11 @@
                         <p class="o_ep_hint">Las firmas pueden añadirse ahora o desde el editor durante el día. Cada operario firma desde su propio enlace.</p>
                         <t t-call="hr_employee_work_report.signature_fields"/>
                     </t>
+                    <t t-elif="workReport.step === 'media'">
+                        <h2 class="o_ep_title">Añadir adjuntos</h2>
+                        <p class="o_ep_hint">Imágenes, vídeos o audios. Puedes eliminarlos mientras el parte esté abierto. Se enviarán a S3 y a la tarea del PV al cerrarlo.</p>
+                        <t t-call="hr_employee_work_report.media_fields"/>
+                    </t>
                     <t t-elif="workReport.step === 'finish'">
                         <div class="o_ep_wizard_complete"><i class="fa fa-check-circle" aria-hidden="true"/></div>
                         <h2 class="o_ep_title">Tu borrador está guardado</h2>
@@ -312,14 +317,14 @@
                     <p class="o_ep_error" role="alert" t-if="workReport.error"><t t-esc="workReport.error"/></p>
                     <div class="o_ep_nav_buttons">
                         <button type="button" class="o_ep_secondary" t-on-click="reportPrevious"
-                                t-att-disabled="workReport.loading">Atrás</button>
+                                t-att-disabled="workReport.loading or workReport.mediaUploading">Atrás</button>
                         <t t-if="workReport.step === 'finish'">
                             <button type="button" class="o_ep_primary" t-on-click="reportFinishWizard"
-                                    t-att-disabled="workReport.loading">Ver mi borrador</button>
+                                    t-att-disabled="workReport.loading or workReport.mediaUploading">Ver mi borrador</button>
                         </t>
                         <t t-else="">
                             <button type="button" class="o_ep_primary" t-on-click="reportNext"
-                                    t-att-disabled="workReport.loading">Continuar</button>
+                                    t-att-disabled="workReport.loading or workReport.mediaUploading">Continuar</button>
                         </t>
                     </div>
                 </section>
@@ -327,7 +332,7 @@
 
             <!-- Edición posterior: todas las secciones contraídas (estilo FAQ) -->
             <t t-if="this.state.active_display === 'reports_edit' and workReport.report">
-                <section class="o_ep_mobile_card mx-auto" aria-label="Editar parte de trabajo">
+                <section class="o_ep_mobile_card o_ep_report_screen mx-auto" aria-label="Editar parte de trabajo">
                     <div class="o_ep_edit_nav">
                         <button type="button" class="o_ep_back_button" t-on-click="reportBackToList"
                                 t-att-disabled="workReport.loading" aria-label="Volver a mis borradores">
@@ -601,6 +606,16 @@
                                 <t t-call="hr_employee_work_report.signature_fields"/>
                             </div>
                         </div>
+                        <div class="o_ep_accordion_item">
+                            <button type="button" class="o_ep_accordion_heading" t-on-click="() => this.reportToggleSection('media')"
+                                    t-att-aria-expanded="workReport.expanded === 'media'">
+                                <span><strong>Añadir adjuntos</strong><small><t t-esc="workReport.media.length"/> archivos (fotos, vídeos y audios)</small></span>
+                                <i t-att-class="workReport.expanded === 'media' ? 'fa fa-chevron-up' : 'fa fa-chevron-down'"/>
+                            </button>
+                            <div class="o_ep_accordion_body" t-if="workReport.expanded === 'media'">
+                                <t t-call="hr_employee_work_report.media_fields"/>
+                            </div>
+                        </div>
                     </div>
                     <p class="o_ep_error" role="alert" t-if="workReport.error"><t t-esc="workReport.error"/></p>
                     <div class="o_ep_edit_actions">
@@ -632,7 +647,7 @@
 
             <!-- Previsualización rápida y enlace al PDF QWeb definitivo. -->
             <t t-if="this.state.active_display === 'reports_preview' and workReport.report">
-                <section class="o_ep_mobile_card mx-auto" aria-label="Previsualización de parte">
+                <section class="o_ep_mobile_card o_ep_report_screen mx-auto" aria-label="Previsualización de parte">
                     <div class="o_ep_eyebrow">VISTA PRELIMINAR</div>
                     <h2 class="o_ep_title">Documento de trabajo</h2>
                     <p class="o_ep_hint">Comprueba los datos y abre el PDF con el formato corporativo. Previsualizar no cierra ni modifica el borrador.</p>
@@ -785,5 +800,40 @@
             <button type="button" class="o_ep_primary" t-on-click="() => this.reportSignatureSave('customer')" t-att-disabled="workReport.loading">Guardar firma cliente</button>
         </div>
         <button type="button" t-if="workReport.report.customer_signed" class="o_ep_small_delete" t-on-click="() => this.reportSignatureSave('customer', true)">Borrar firma del cliente</button>
+    </t>
+
+    <!-- Componente compartido por wizard de creación y acordeón de edición. -->
+    <t t-name="hr_employee_work_report.media_fields">
+        <p class="o_ep_micro">Los archivos permanecen privados y editables hasta el horario de cierre. Límite: 200 MB por archivo, 1 GB y 30 archivos por parte.</p>
+        <label class="o_ep_media_picker" t-att-class="workReport.mediaUploading ? 'o_ep_media_picker is-busy' : 'o_ep_media_picker'">
+            <i class="fa fa-cloud-upload" aria-hidden="true"/>
+            <span>Seleccionar archivos</span>
+            <input type="file" accept="image/*,video/*,audio/*,.heic,.heif,.m4a,.mov,.webm,.mkv,.opus" multiple="multiple"
+                   t-on-change="reportMediaSelected" t-att-disabled="workReport.mediaUploading or workReport.loading"/>
+        </label>
+        <div t-if="workReport.mediaUploading" class="o_ep_media_progress" role="status" aria-live="polite">
+            <strong>Subiendo al borrador: <t t-esc="workReport.mediaFileName"/></strong>
+            <div class="o_ep_progress o_ep_media_bar" role="progressbar" t-att-aria-valuenow="workReport.mediaProgress" aria-valuemin="0" aria-valuemax="100">
+                <div t-att-style="'width:' + workReport.mediaProgress + '%'"/>
+            </div>
+            <small><t t-esc="workReport.mediaProgress"/>% · No cierres esta pantalla durante la transferencia.</small>
+        </div>
+        <div class="o_ep_media_list" t-if="workReport.media.length">
+            <t t-foreach="workReport.media" t-as="item" t-key="item.id">
+                <div class="o_ep_media_row">
+                    <i t-att-class="item.mimetype.startsWith('image/') ? 'fa fa-image' : item.mimetype.startsWith('video/') ? 'fa fa-video-camera' : 'fa fa-music'" aria-hidden="true"/>
+                    <div class="o_ep_media_info">
+                        <strong t-esc="item.name"/>
+                        <small><t t-esc="this.reportMediaSize(item.size)"/> · <t t-esc="item.state === 'uploaded' ? 'En S3' : 'Pendiente del cierre'"/></small>
+                    </div>
+                    <a class="o_ep_media_view" t-att-href="this.reportMediaUrl(item)" target="_blank" rel="noopener noreferrer" title="Ver archivo" aria-label="Ver archivo"><i class="fa fa-eye" aria-hidden="true"/></a>
+                    <button class="o_ep_media_delete" type="button" t-on-click="() => this.reportMediaDelete(item)"
+                            t-att-disabled="workReport.loading or workReport.mediaUploading" title="Eliminar archivo" aria-label="Eliminar archivo">
+                        <i class="fa fa-trash-o" aria-hidden="true"/>
+                    </button>
+                </div>
+            </t>
+        </div>
+        <p t-else="" class="o_ep_micro">Todavía no has añadido ningún archivo.</p>
     </t>
 </templates>

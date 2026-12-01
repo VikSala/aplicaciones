@@ -201,3 +201,66 @@
 }
 .o_ep_refresh_shared { display: inline-flex; gap: 4px; align-items: center; min-height: 44px; border: 0; background: transparent; color: #3b627a; font-size: .79rem; font-weight: 650; padding: 5px 0; margin: -6px 0 8px; }
 .o_ep_refresh_shared:disabled { opacity: .5; }
+
+/* Fase de adjuntos: selector táctil, cola secuencial y ficheros sin overflow. */
+.o_ep_media_picker {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    flex-wrap: wrap; gap: 10px; min-height: 54px; padding: 14px;
+    background: #edf5f9; color: #285971; border: 1.5px dashed #7e9cad;
+    border-radius: 12px; font-size: .92rem; font-weight: 750; cursor: pointer;
+    margin: 14px 0 16px; text-align: center;
+}
+.o_ep_media_picker input[type='file'] {
+    position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+    cursor: pointer; font-size: 0;
+}
+.o_ep_media_picker.is-busy { opacity: .55; cursor: wait; }
+.o_ep_media_picker:focus-within { outline: 2px solid #477c9d; outline-offset: 3px; }
+.o_ep_media_list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.o_ep_media_row {
+    display: flex; align-items: center; gap: 10px; min-width: 0;
+    background: white; border: 1px solid #dfe7ed; border-radius: 11px;
+    padding: 10px 8px; font-size: .85rem;
+}
+.o_ep_media_row > i { flex: 0 0 22px; color: #527589; text-align: center; }
+.o_ep_media_info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.o_ep_media_info strong { min-width: 0; overflow-wrap: anywhere; font-size: .82rem; }
+.o_ep_media_info small { color: #708090; font-size: .73rem; }
+.o_ep_media_view, .o_ep_media_delete {
+    flex: 0 0 41px; min-height: 44px; display: flex; align-items: center;
+    justify-content: center; border: 0; border-radius: 10px; text-decoration: none;
+    background: #eff4f7; color: #385e74; font-size: .95rem;
+}
+.o_ep_media_delete { background: #fff0ef; color: #a23a3a; }
+.o_ep_media_delete:disabled { opacity: .55; }
+.o_ep_media_progress { background: #f2f7f9; padding: 11px; border-radius: 10px; font-size: .78rem; }
+.o_ep_media_progress strong { overflow-wrap: anywhere; display: block; }
+.o_ep_media_progress small { color: #607688; }
+.o_ep_media_bar { margin: 9px 0 7px; height: 7px; }
+
+
+/* Corrección móvil: todo el cuestionario/editor debe poder desplazarse, incluso
+   con teclado abierto y con la navegación de Chrome/Android en pantalla.
+   La altura real se ajusta desde reportFitMobileViewport(); aquí queda el
+   fallback CSS para el primer render y el espacio táctil de seguridad. */
+.o_ep_report_screen {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    padding-bottom: 110px;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 22px));
+}
+@media (max-width: 767px) {
+    .o_ep_report_screen {
+        max-height: calc(100dvh - 180px);
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        -webkit-overflow-scrolling: touch;
+        scroll-padding-bottom: 88px;
+    }
+    .o_ep_report_screen .o_ep_nav_buttons,
+    .o_ep_report_screen .o_ep_edit_actions {
+        margin-bottom: 14px;
+    }
+}

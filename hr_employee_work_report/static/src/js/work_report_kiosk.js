@@ -1,6 +1,6 @@
 /** @odoo-module **/
 
-import { useState } from "@odoo/owl";
+import { onMounted, onPatched, onWillUnmount, useState } from "@odoo/owl";
 import { patch } from "@web/core/utils/patch";
 import { rpc } from "@web/core/network/rpc";
 import attendanceApp from "@hr_attendance/public_kiosk/public_kiosk_app";
@@ -41,6 +41,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             materialLines: [], deliveryLines: [], newMaterial: { ...EMPTY_MATERIAL },
             newDelivery: { ...EMPTY_DELIVERY }, materialEnabled: false, deliveryEnabled: false,
             customerSigner: "", signatureBusy: false,
+            media: [], mediaUploading: false, mediaProgress: 0, mediaFileName: "",
         });
         this._reportFormTimer = null;
         this._reportFormGeneration = 0;
@@ -55,6 +56,44 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this._reportExtraSaved = new Map();
         this._reportExtraPromises = new Map();
         this._reportFormSavedSnapshot = { ...EMPTY_FORM };
+
+        // El CardLayout del quiosco es compacto y, en móviles, puede recortar
+        // los formularios largos. Medimos la altura visible real, también
+        // cuando aparece el teclado o cambia la barra de navegación Android.
+        this._reportResizeHandler = () => this.reportFitMobileViewport();
+        onMounted(() => {
+            window.addEventListener("resize", this._reportResizeHandler);
+            window.visualViewport?.addEventListener("resize", this._reportResizeHandler);
+            window.visualViewport?.addEventListener("scroll", this._reportResizeHandler);
+            this.reportFitMobileViewport();
+        });
+        onPatched(() => this.reportFitMobileViewport());
+        onWillUnmount(() => {
+            window.removeEventListener("resize", this._reportResizeHandler);
+            window.visualViewport?.removeEventListener("resize", this._reportResizeHandler);
+            window.visualViewport?.removeEventListener("scroll", this._reportResizeHandler);
+        });
+    },
+
+    reportFitMobileViewport() {
+        // No se altera el quiosco estándar ni las otras pantallas del portal.
+        // El pequeño margen extra impide que la última acción quede tapada
+        // por las barras del navegador o los gestos del sistema operativo.
+        const report = document.querySelector(".o_ep_report_screen");
+        if (!report) return;
+        if (!window.matchMedia("(max-width: 767px)").matches) {
+            report.style.removeProperty("max-height");
+            return;
+        }
+        const viewport = window.visualViewport;
+        const height = viewport?.height || window.innerHeight;
+        const visualTop = viewport?.offsetTop || 0;
+        const top = report.getBoundingClientRect().top - visualTop;
+        const available = Math.max(140, Math.floor(height - Math.max(0, top) - 14));
+        const heightCSS = `${available}px`;
+        if (report.style.maxHeight !== heightCSS) {
+            report.style.maxHeight = heightCSS;
+        }
     },
 
     async reportRequest(route, params = {}) {
@@ -113,6 +152,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.workReport.employeeQuery = "";
         this.workReport.employeeResults = [];
         this.workReport.customerSigner = report.customer_signer || "";
+        this.workReport.media = (report.media || []).map((item) => ({ ...item }));
         this.workReport.workLines = (report.work_lines || []).map((line) => ({ ...line }));
         this.workReport.newPartida = this.workReport.form.draft_partida || "";
         this.workReport.newDescription = this.workReport.form.draft_description || "";
@@ -302,7 +342,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportBackToList() {
-        if (this.workReport.loading) return;
+        if (this.workReport.loading || this.workReport.mediaUploading) return;
         if (this.reportActiveId() && !(await this.reportFlushAll())) return;
         await this.portalOpenReports();
     },
@@ -317,6 +357,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             materialLines: [], deliveryLines: [], participants: [], newMaterial: { ...EMPTY_MATERIAL },
             newDelivery: { ...EMPTY_DELIVERY }, materialEnabled: false, deliveryEnabled: false,
             customerSigner: "", employeeQuery: "", employeeResults: [],
+            media: [], mediaUploading: false, mediaProgress: 0, mediaFileName: "",
         });
         this.switchDisplay("reports_create");
     },
@@ -371,7 +412,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             "work_lines", "materials_choice",
             ...(this.workReport.materialEnabled ? ["materials"] : []),
             "deliveries_choice", ...(this.workReport.deliveryEnabled ? ["deliveries"] : []),
-            "observations", "signatures", "finish"];
+            "observations", "signatures", "media", "finish"];
     },
 
     reportWizardIndex() {
@@ -399,7 +440,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportNext() {
-        if (this.workReport.loading) return;
+        if (this.workReport.loading || this.workReport.mediaUploading) return;
         this.workReport.error = "";
         const step = this.workReport.step;
         if (step === "pv" && !this.workReport.selectedOrderId) {
@@ -467,7 +508,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportPrevious() {
-        if (this.workReport.loading) return;
+        if (this.workReport.loading || this.workReport.mediaUploading) return;
         this.workReport.error = "";
         const steps = this.reportWizardSteps();
         const i = steps.indexOf(this.workReport.step);
@@ -480,12 +521,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportFinishWizard() {
-        if (this.workReport.loading || !this.reportActiveId()) return;
+        if (this.workReport.loading || this.workReport.mediaUploading || !this.reportActiveId()) return;
         if (!(await this.reportFlushAll())) return;
         await this.reportEdit(this.reportActiveId());
     },
 
     async reportEdit(reportId) {
+        if (this.workReport.mediaUploading) return;
         this.workReport.loading = true;
         this.workReport.error = "";
         try {
@@ -510,6 +552,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportToggleSection(section) {
+        if (this.workReport.mediaUploading) return;
         if (this.workReport.expanded === section) {
             if (!(await this.reportFlushAll())) return;
             this.workReport.expanded = "";
@@ -520,7 +563,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportSaveEdit() {
-        if (this.workReport.loading || !this.workReport.report) return false;
+        if (this.workReport.loading || this.workReport.mediaUploading || !this.workReport.report) return false;
         this.workReport.error = "";
         if (!this.workReport.editOrderId || !this.workReport.editTaskId) {
             this.workReport.error = "Selecciona un PV y una tarea para guardar.";
@@ -633,8 +676,88 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         await this.reportEdit(this.reportActiveId());
     },
 
+    async reportMediaSelected(event) {
+        const input = event.target;
+        const files = Array.from(input?.files || []);
+        if (input) input.value = "";
+        if (!files.length || !this.reportActiveId() || this.workReport.mediaUploading) return;
+        this.workReport.error = "";
+        if (!(await this.reportFlushAll())) return;
+        this.workReport.mediaUploading = true;
+        try {
+            for (const file of files) {
+                if (file.size > 200 * 1024 * 1024) {
+                    throw new Error(`«${file.name}» supera los 200 MB permitidos.`);
+                }
+                const token = await this.reportRequest("media/token", { report_id: this.reportActiveId() });
+                this.workReport.mediaFileName = file.name;
+                this.workReport.mediaProgress = 0;
+                const item = await new Promise((resolve, reject) => {
+                    const data = new FormData();
+                    data.append("csrf_token", token.csrf_token);
+                    data.append("report_id", String(this.reportActiveId()));
+                    data.append("file", file, file.name);
+                    const xhr = new XMLHttpRequest();
+                    xhr.open("POST", "/hr_employee_portal/work_report/media/upload", true);
+                    xhr.withCredentials = true;
+                    xhr.upload.onprogress = (progress) => {
+                        if (progress.lengthComputable && progress.total) {
+                            this.workReport.mediaProgress = Math.min(100,
+                                Math.round((progress.loaded / progress.total) * 100));
+                        }
+                    };
+                    xhr.onerror = () => reject(new Error("No se pudo enviar el archivo. Comprueba tu conexión."));
+                    xhr.onabort = () => reject(new Error("Subida interrumpida."));
+                    xhr.onload = () => {
+                        let response;
+                        try { response = JSON.parse(xhr.responseText); }
+                        catch { return reject(new Error("Respuesta inesperada del servidor al subir el archivo.")); }
+                        if (xhr.status < 200 || xhr.status >= 300 || !response?.ok) {
+                            return reject(new Error(response?.message || "No se pudo subir el archivo."));
+                        }
+                        resolve(response.media);
+                    };
+                    xhr.send(data);
+                });
+                this.workReport.media.push(item);
+                this.workReport.mediaProgress = 100;
+            }
+        } catch (error) {
+            this.reportError(error);
+        } finally {
+            this.workReport.mediaUploading = false;
+            this.workReport.mediaFileName = "";
+            this.workReport.mediaProgress = 0;
+        }
+    },
+
+    reportMediaUrl(item) {
+        return `/hr_employee_portal/work_report/media/view/${Number(this.reportActiveId())}/${Number(item.id)}`;
+    },
+
+    reportMediaSize(size) {
+        return `${(Number(size || 0) / (1024 * 1024)).toFixed(1)} MB`;
+    },
+
+    async reportMediaDelete(item) {
+        if (this.workReport.loading || this.workReport.mediaUploading) return;
+        if (!window.confirm(`¿Eliminar «${item.name}» del borrador?`)) return;
+        this.workReport.loading = true;
+        this.workReport.error = "";
+        try {
+            await this.reportRequest("media/delete", {
+                report_id: this.reportActiveId(), media_id: item.id,
+            });
+            this.workReport.media = this.workReport.media.filter((row) => row.id !== item.id);
+        } catch (error) {
+            this.reportError(error);
+        } finally {
+            this.workReport.loading = false;
+        }
+    },
+
     async reportPreview() {
-        if (!this.workReport.report || this.workReport.loading) return;
+        if (!this.workReport.report || this.workReport.loading || this.workReport.mediaUploading) return;
         // Abrir la pestaña DURANTE el toque del usuario evita el bloqueo de
         // popups de Safari/Chrome móvil tras los await del autoguardado.
         const pdfTab = window.open("about:blank", "_blank");

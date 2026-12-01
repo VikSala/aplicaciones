@@ -48,6 +48,7 @@
                             <field name="portal_created" readonly="1"/>
                             <field name="close_status" readonly="1"/>
                             <field name="closed_at" readonly="1"/>
+                            <field name="deadline_at" readonly="1"/>
                             <field name="pdf_attachment_id" readonly="1"/>
                         </group>
                     </group>
@@ -141,6 +142,21 @@
                                 </list>
                             </field>
                         </page>
+                        <page string="Adjuntos multimedia (S3)">
+                            <field name="media_ids" readonly="1">
+                                <list create="0" delete="0">
+                                    <field name="name"/>
+                                    <field name="size_bytes"/>
+                                    <field name="mimetype" optional="hide"/>
+                                    <field name="state"/>
+                                    <field name="uploaded_at"/>
+                                    <field name="attachment_id"/>
+                                    <field name="attempts" optional="hide"/>
+                                    <field name="next_retry_at" optional="hide"/>
+                                    <field name="error" optional="hide"/>
+                                </list>
+                            </field>
+                        </page>
                         <page string="Partes de horas generados">
                             <field name="timesheet_ids" readonly="1">
                                 <list create="0" delete="0">
@@ -171,7 +187,7 @@
                         </page>
                     </notebook>
                     <div class="alert alert-info" role="alert">
-                        Fase 6: los borradores vencen a medianoche de Madrid. La tarea programada cierra el parte, adjunta un PDF a su tarea y registra una línea de horas por participante. Si falla una integración, la registra y la reintenta sin duplicar registros. Los partes ya cerrados antes de actualizar requieren activar la integración manualmente.
+                        Los borradores vencen a la hora configurada de Madrid (00:00 por defecto). La tarea programada cierra el parte, adjunta un PDF a su tarea y registra una línea de horas por participante. Si falla una integración, la registra y la reintenta sin duplicar registros. Los partes ya cerrados antes de actualizar requieren activar la integración manualmente.
                     </div>
                 </sheet>
             </form>
@@ -208,4 +224,14 @@
     <menuitem id="menu_employee_work_reports" name="Partes" parent="menu_employee_work_reports_root"
               action="action_employee_work_report" sequence="10"
               groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager"/>
+    <!-- Actualización 18.0.1.4.2: no exponer una aplicación de partes ni un
+         listado global. Los partes se consultan desde project.task. -->
+    <record id="menu_employee_work_reports" model="ir.ui.menu">
+        <field name="active" eval="False"/>
+    </record>
+    <record id="menu_employee_work_reports_root" model="ir.ui.menu">
+        <field name="active" eval="False"/>
+    </record>
+    <!-- Eliminar la acción global creada anteriormente, tras desactivar los menús. -->
+    <delete id="action_employee_work_report" model="ir.actions.act_window"/>
 </odoo>

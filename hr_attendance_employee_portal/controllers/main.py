@@ -128,3 +128,23 @@ class EmployeePortal(http.Controller):
     def portal_logout(self):
         request.session.pop(SESSION_KEY, None)
         return {"ok": True}
+
+
+# Las URLs personales son permanentes mientras no se revoque el token. La
+# respuesta HTML no debe quedar cacheada: así al reabrir el MISMO enlace se
+# obtienen los bundles/versiones de assets que Odoo publica tras actualizar.
+# Los recursos estáticos conservan la estrategia estándar de checksum de Odoo.
+from odoo.addons.hr_attendance_employee_allow_kiosk_custom.controllers.main import (  # noqa: E402
+    HrAttendance as EmployeeKioskBase,
+)
+
+
+class EmployeePersonalKioskCache(EmployeeKioskBase):
+    @http.route()
+    def open_kiosk_mode(self, token, from_trial_mode=False):
+        response = super().open_kiosk_mode(token, from_trial_mode=from_trial_mode)
+        if self._get_employee_from_kiosk_token(token) and hasattr(response, "headers"):
+            response.headers["Cache-Control"] = "private, no-store, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response

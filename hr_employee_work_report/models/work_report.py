@@ -3,7 +3,7 @@
 import logging
 import base64
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError, UserError
 from odoo.osv import expression
+
+from .settings import configured_close_time
 
 MADRID_TZ = ZoneInfo("Europe/Madrid")
 HHMM = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -26,6 +28,27 @@ def work_date_from_utc(utc_datetime):
 
 def current_work_date():
     return work_date_from_utc(datetime.now(timezone.utc))
+
+
+def close_deadline_utc(work_date, close_time="00:00"):
+    """UTC naïf para almacenar en Odoo. DST ambiguo: segundo instante.
+
+    En la transición de primavera una hora local puede no existir:
+    se avanza al primer minuto válido posterior.
+    """
+    work_date = fields.Date.to_date(work_date)
+    if close_time == "00:00":
+        work_date += timedelta(days=1)
+    hour, minute = (int(value) for value in close_time.split(":"))
+    naive = datetime.combine(work_date, time(hour, minute))
+    # fold=1 mantiene el cierre posterior si la hora se repite en otoño.
+    for _ in range(181):
+        candidate = naive.replace(tzinfo=MADRID_TZ, fold=1)
+        utc = candidate.astimezone(timezone.utc)
+        if utc.astimezone(MADRID_TZ).replace(tzinfo=None) == naive:
+            return utc.replace(tzinfo=None)
+        naive += timedelta(minutes=1)
+    raise ValueError("No se pudo determinar la hora de cierre de Madrid.")
 
 
 def closure_retry_delay(attempt_number):
@@ -72,6 +95,13 @@ class EmployeeWorkReport(models.Model):
         string="Estado", required=True, default="draft", copy=False, index=True,
     )
     portal_created = fields.Boolean(string="Creado desde portal", default=False, copy=False)
+    deadline_at = fields.Datetime(
+        string="Límite de edición (UTC)", readonly=True, copy=False, index=True,
+        help="Se fija al crear el parte; los cambios de ajustes no afectan a borradores anteriores.",
+    )
+    media_ids = fields.One2many(
+        "employee.work.report.media", "report_id", string="Adjuntos multimedia", readonly=True, copy=False,
+    )
 
     # Fase 5: estado y trazabilidad del cierre.
     closed_at = fields.Datetime(string="Cerrado el", readonly=True, copy=False)
@@ -141,6 +171,16 @@ class EmployeeWorkReport(models.Model):
     # Edición interrumpida de una partida: se conserva antes de pulsar «Añadir».
     draft_partida = fields.Char(string="Partida sin añadir", size=80)
     draft_description = fields.Text(string="Trabajo sin añadir")
+
+    def _actual_deadline(self):
+        """Los borradores previos a esta actualización mantienen las 00:00."""
+        self.ensure_one()
+        return self.deadline_at or close_deadline_utc(self.work_date, "00:00")
+
+    def _portal_editable(self):
+        self.ensure_one()
+        return (self.state == "draft" and self.work_date == current_work_date()
+                and fields.Datetime.now() < self._actual_deadline())
 
     def _hours_from_intervals(self):
         """Horas de trabajo efectivas; nunca incluir desplazamientos ni asistencia.
@@ -238,14 +278,16 @@ class EmployeeWorkReport(models.Model):
         today = current_work_date()  # Corte local Europe/Madrid
         self.env.cr.execute("""
             SELECT id FROM employee_work_report
-             WHERE state = 'draft' AND work_date < %s
+             WHERE state = 'draft'
+               AND ((deadline_at IS NOT NULL AND deadline_at <= %s)
+                    OR (deadline_at IS NULL AND work_date < %s))
                AND (close_next_retry_at IS NULL OR close_next_retry_at <= %s)
              ORDER BY work_date, id FOR UPDATE SKIP LOCKED LIMIT %s
-        """, (today, now, 100))
+        """, (now, today, now, 100))
         ids = [row[0] for row in self.env.cr.fetchall()]
         closed = errors = 0
         for report in self.sudo().browse(ids).exists():
-            if report.state != "draft" or report.work_date >= today:
+            if report.state != "draft" or report._portal_editable():
                 continue
             attempts = report.close_attempts + 1
             try:
@@ -403,11 +445,28 @@ class EmployeeWorkReport(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
+            if "deadline_at" not in vals:
+                vals["deadline_at"] = close_deadline_utc(
+                    vals.get("work_date") or current_work_date(), configured_close_time(self.env)
+                )
             if "participant_ids" not in vals and vals.get("employee_id"):
                 vals["participant_ids"] = [(6, 0, [vals["employee_id"]])]
             if vals.get("name", "Nuevo") == "Nuevo":
                 vals["name"] = self.env["ir.sequence"].next_by_code("employee.work.report") or "Nuevo"
         return super().create(vals_list)
+
+    def unlink(self):
+        # Borrado del parte desde el portal: conservar la consistencia con
+        # el área temporal hasta después del commit.
+        self.mapped("media_ids").unlink()
+        return super().unlink()
+
+    def write(self, vals):
+        if "work_date" in vals and "deadline_at" not in vals:
+            vals = dict(vals, deadline_at=close_deadline_utc(
+                vals["work_date"], configured_close_time(self.env)
+            ))
+        return super().write(vals)
 
 
 class EmployeeWorkReportLine(models.Model):
