@@ -1,7 +1,7 @@
 {
-    "name": "Partes de trabajo - Portal del empleado (mejoras de móvil y PDF)",
-    "summary": "Partes móviles con adjuntos multimedia S3 y cierre configurable",
-    "version": "18.0.1.5.1",
+    "name": "Partes de trabajo - Portal del empleado (compartir PDF)",
+    "summary": "Partes móviles, adjuntos S3, cierre configurable y compartir PDF",
+    "version": "18.0.1.5.2",
     "category": "Project",
     "license": "LGPL-3",
     "depends": ["hr_attendance_employee_portal", "sale_project", "hr_timesheet", "aglow_s3_attachment_storage"],

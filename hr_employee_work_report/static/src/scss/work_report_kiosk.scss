@@ -88,6 +88,9 @@
     padding: 10px 7px;
     font-size: .88rem;
 }
+/* Previsualizar y Compartir a partes iguales. Eliminar queda separado a
+   todo el ancho para reducir toques accidentales al usar el móvil. */
+.o_ep_edit_actions .o_ep_delete_button { grid-column: 1 / -1; }
 .o_ep_delete_button { color: #9a3434; border-color: #dcbcbc; }
 .o_ep_delete_button:hover { background: #fff3f2; border-color: #c87878; }
 .o_ep_edit_actions button:disabled, .o_ep_delete_confirmation button:disabled { opacity: .55; }
@@ -264,3 +267,32 @@
         margin-bottom: 14px;
     }
 }
+
+/* Compartir PDF: segundo toque explícito para conservar la activación de la
+   Web Share API incluso si Odoo tarda en renderizar el PDF en servidor. */
+.o_ep_share_panel {
+    box-sizing: border-box;
+    margin-top: 12px;
+    padding: 16px;
+    background: #f3f8fb;
+    border: 1px solid #c9dde8;
+    border-radius: 12px;
+    min-width: 0;
+    color: #263d4d;
+}
+.o_ep_share_panel > strong { display: block; font-size: .96rem; }
+.o_ep_share_status { display: flex; gap: 8px; align-items: center; font-size: .9rem; }
+.o_ep_share_filename { font-size: .77rem; color: #607387; overflow-wrap: anywhere; margin: 6px 0 12px; }
+.o_ep_share_actions { display: flex; flex-direction: column; gap: 8px; }
+.o_ep_share_actions button {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 0; min-height: 48px; padding: 10px 12px;
+    border-radius: 11px; font-size: .87rem; font-weight: 700;
+}
+.o_ep_share_help { font-size: .78rem; line-height: 1.5; color: #536879; margin: 12px 0 0; }
+.o_ep_share_cancel {
+    display: block; margin: 13px auto 0; min-height: 40px;
+    border: 0; background: transparent; color: #426277;
+    text-decoration: underline; font-size: .85rem;
+}
+.o_ep_share_panel button:disabled { opacity: .55; }

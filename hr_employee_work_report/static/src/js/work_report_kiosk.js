@@ -42,6 +42,8 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             newDelivery: { ...EMPTY_DELIVERY }, materialEnabled: false, deliveryEnabled: false,
             customerSigner: "", signatureBusy: false,
             media: [], mediaUploading: false, mediaProgress: 0, mediaFileName: "",
+            sharePreparing: false, shareReady: false, shareCanNative: false,
+            shareSending: false, shareError: "", shareFileName: "",
         });
         this._reportFormTimer = null;
         this._reportFormGeneration = 0;
@@ -56,6 +58,11 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this._reportExtraSaved = new Map();
         this._reportExtraPromises = new Map();
         this._reportFormSavedSnapshot = { ...EMPTY_FORM };
+        // El PDF de compartir solo vive en memoria del navegador; nunca se
+        // archiva ni queda expuesto como un nuevo adjunto público.
+        this._reportShareBlob = null;
+        this._reportShareFile = null;
+        this._reportShareGeneration = 0;
 
         // El CardLayout del quiosco es compacto y, en móviles, puede recortar
         // los formularios largos. Medimos la altura visible real, también
@@ -69,6 +76,8 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         });
         onPatched(() => this.reportFitMobileViewport());
         onWillUnmount(() => {
+            this._reportShareBlob = null;
+            this._reportShareFile = null;
             window.removeEventListener("resize", this._reportResizeHandler);
             window.visualViewport?.removeEventListener("resize", this._reportResizeHandler);
             window.visualViewport?.removeEventListener("scroll", this._reportResizeHandler);
@@ -136,6 +145,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     reportLoadData(report) {
+        this.reportResetShare();
         this.reportResetSaveState();
         this.workReport.report = report;
         this.workReport.draftId = report.id;
@@ -165,6 +175,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     reportAutosave() {
+        this.reportResetShare();
         if (!this.reportActiveId()) return;
         this._reportFormGeneration++;
         this.workReport.saveStatus = "pending";
@@ -256,6 +267,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     reportLineChanged(line) {
+        this.reportResetShare();
         const next = (this._reportLineVersions.get(line.id) || 0) + 1;
         this._reportLineVersions.set(line.id, next);
         this.workReport.saveStatus = "pending";
@@ -344,10 +356,12 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     async reportBackToList() {
         if (this.workReport.loading || this.workReport.mediaUploading) return;
         if (this.reportActiveId() && !(await this.reportFlushAll())) return;
+        this.reportResetShare();
         await this.portalOpenReports();
     },
 
     reportStartCreate() {
+        this.reportResetShare();
         this.reportResetSaveState();
         Object.assign(this.workReport, {
             error: "", query: "", orders: [], step: "pv", selectedOrderId: 0,
@@ -553,6 +567,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
 
     async reportToggleSection(section) {
         if (this.workReport.mediaUploading) return;
+        this.reportResetShare();
         if (this.workReport.expanded === section) {
             if (!(await this.reportFlushAll())) return;
             this.workReport.expanded = "";
@@ -640,6 +655,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
 
     reportAskDelete() {
         if (!this.workReport.loading && this.workReport.report) {
+            this.reportResetShare();
             this.workReport.error = "";
             this.workReport.confirmDelete = true;
         }
@@ -786,6 +802,136 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         }
     },
 
+
+    reportResetShare() {
+        this._reportShareGeneration = (this._reportShareGeneration || 0) + 1;
+        this._reportShareBlob = null;
+        this._reportShareFile = null;
+        if (this.workReport) {
+            this.workReport.sharePreparing = false;
+            this.workReport.shareReady = false;
+            this.workReport.shareCanNative = false;
+            this.workReport.shareSending = false;
+            this.workReport.shareError = "";
+            this.workReport.shareFileName = "";
+        }
+    },
+
+    reportShareFileName() {
+        const report = this.workReport.report || {};
+        const raw = `Parte_${report.pv || "PV"}_${report.name || "borrador"}`;
+        const safe = raw.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 115);
+        return `${safe}.pdf`;
+    },
+
+    async reportPrepareShare() {
+        if (!this.workReport.report || this.workReport.loading ||
+            this.workReport.mediaUploading || this.workReport.sharePreparing ||
+            this.workReport.shareSending) return;
+        this.reportResetShare();
+        this.workReport.error = "";
+        if (this.workReport.newPartida.trim() || this.workReport.newDescription.trim() ||
+            this.reportHasUnadded("material") || this.reportHasUnadded("delivery")) {
+            this.workReport.error = "Añade primero los trabajos, materiales o albaranes que estás escribiendo.";
+            return;
+        }
+        const generation = this._reportShareGeneration;
+        this.workReport.sharePreparing = true;
+        try {
+            // Guarda todas las respuestas ANTES de pedir el PDF al servidor.
+            if (!(await this.reportSaveEdit())) {
+                throw new Error(this.workReport.error || "No se pudieron guardar los cambios del parte.");
+            }
+            const reportId = Number(this.reportActiveId());
+            const response = await fetch(`/hr_employee_portal/work_report/pdf/${reportId}`, {
+                method: "GET", credentials: "same-origin", cache: "no-store",
+                headers: { Accept: "application/pdf" },
+            });
+            if (!response.ok || !(response.headers.get("content-type") || "").toLowerCase().includes("application/pdf")) {
+                throw new Error("No se pudo preparar el PDF. Comprueba tu sesión e inténtalo de nuevo.");
+            }
+            const blob = await response.blob();
+            const signature = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+            if (blob.size < 5 || String.fromCharCode(...signature) !== "%PDF-") {
+                throw new Error("El servidor no ha devuelto un documento PDF válido.");
+            }
+            if (generation !== this._reportShareGeneration ||
+                reportId !== Number(this.reportActiveId())) return;
+            const filename = this.reportShareFileName();
+            let file = null;
+            if (typeof File === "function") {
+                file = new File([blob], filename, { type: "application/pdf" });
+            }
+            let nativeSupported = false;
+            try {
+                nativeSupported = Boolean(window.isSecureContext && file &&
+                    typeof navigator.share === "function" &&
+                    typeof navigator.canShare === "function" &&
+                    navigator.canShare({ files: [file] }));
+            } catch (_) {
+                nativeSupported = false;
+            }
+            this._reportShareBlob = blob;
+            this._reportShareFile = file;
+            this.workReport.shareFileName = filename;
+            this.workReport.shareCanNative = nativeSupported;
+            this.workReport.shareReady = true;
+        } catch (error) {
+            if (generation === this._reportShareGeneration) {
+                this.workReport.shareError = error?.message || "No se pudo preparar el PDF.";
+            }
+        } finally {
+            if (generation === this._reportShareGeneration) {
+                this.workReport.sharePreparing = false;
+            }
+        }
+    },
+
+    async reportShareNative() {
+        if (!this.workReport.shareReady || !this.workReport.shareCanNative ||
+            this.workReport.shareSending || !this._reportShareFile) return;
+        this.workReport.shareError = "";
+        this.workReport.shareSending = true;
+        try {
+            // navigator.share() se invoca sin otro await: requiere el toque
+            // directo del usuario para conservar la activación del navegador.
+            await navigator.share({
+                files: [this._reportShareFile],
+                title: "Parte de trabajo ÓPTIMA",
+            });
+            this.reportResetShare();
+        } catch (error) {
+            if (error?.name !== "AbortError") {
+                this.workReport.shareError =
+                    "El navegador no pudo compartir el archivo. Prueba a descargarlo.";
+            }
+        } finally {
+            this.workReport.shareSending = false;
+        }
+    },
+
+    reportShareDownload() {
+        if (!this.workReport.shareReady || !this._reportShareBlob) return;
+        const url = URL.createObjectURL(this._reportShareBlob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = this.workReport.shareFileName || "parte-de-trabajo.pdf";
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        try {
+            anchor.click();
+        } finally {
+            anchor.remove();
+            // Retrasamos la revocación para que Safari y Chrome móvil
+            // terminen de iniciar la descarga antes de liberar el Blob.
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }
+    },
+
+    reportShareCancel() {
+        if (this.workReport.shareSending) return;
+        this.reportResetShare();
+    },
 
     reportIsOwner() {
         return Boolean(this.workReport.report && this.workReport.report.owner_id === this.portalEmployeeId);

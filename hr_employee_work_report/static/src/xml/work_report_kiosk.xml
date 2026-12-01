@@ -623,10 +623,44 @@
                                 t-att-disabled="workReport.loading">
                             <i class="fa fa-file-text-o" aria-hidden="true"/> Previsualizar
                         </button>
-                        <button t-if="this.reportIsOwner()" type="button" class="o_ep_secondary o_ep_delete_button" t-on-click="reportAskDelete"
-                                t-att-disabled="workReport.loading" aria-label="Eliminar borrador">
-                            <i class="fa fa-trash-o" aria-hidden="true"/> Eliminar
+                        <button type="button" class="o_ep_secondary o_ep_share_button" t-on-click="reportPrepareShare"
+                                t-att-disabled="workReport.loading || workReport.mediaUploading || workReport.sharePreparing"
+                                aria-label="Preparar PDF para compartir">
+                            <i class="fa fa-share-alt" aria-hidden="true"/> Compartir
                         </button>
+                        <button t-if="this.reportIsOwner()" type="button" class="o_ep_secondary o_ep_delete_button" t-on-click="reportAskDelete"
+                                t-att-disabled="workReport.loading || workReport.sharePreparing" aria-label="Eliminar borrador">
+                            <i class="fa fa-trash-o" aria-hidden="true"/> Eliminar borrador
+                        </button>
+                    </div>
+                    <div t-if="workReport.sharePreparing || workReport.shareReady || workReport.shareError"
+                         class="o_ep_share_panel" role="region" aria-label="Compartir PDF del parte">
+                        <div t-if="workReport.sharePreparing" class="o_ep_share_status" role="status">
+                            <i class="fa fa-spinner fa-spin" aria-hidden="true"/> Preparando el PDF actualizado…
+                        </div>
+                        <t t-if="workReport.shareReady">
+                            <strong>PDF preparado para compartir</strong>
+                            <p class="o_ep_share_filename"><t t-esc="workReport.shareFileName"/></p>
+                            <div class="o_ep_share_actions">
+                                <button t-if="workReport.shareCanNative" type="button" class="o_ep_primary"
+                                        t-on-click="reportShareNative" t-att-disabled="workReport.shareSending">
+                                    <i class="fa fa-share-alt" aria-hidden="true"/> Compartir en el móvil
+                                </button>
+                                <button type="button" class="o_ep_secondary" t-on-click="reportShareDownload"
+                                        t-att-disabled="workReport.shareSending">
+                                    <i class="fa fa-download" aria-hidden="true"/> Descargar PDF
+                                </button>
+                            </div>
+                            <p t-if="!workReport.shareCanNative" class="o_ep_share_help">
+                                El navegador no permite compartir archivos directamente. Para WhatsApp, descarga el PDF
+                                y adjúntalo desde el chat. La opción de compartir directamente requiere HTTPS y un navegador compatible.
+                            </p>
+                            <button type="button" class="o_ep_share_cancel" t-on-click="reportShareCancel"
+                                    t-att-disabled="workReport.shareSending">Cerrar</button>
+                        </t>
+                        <p t-if="workReport.shareError" class="o_ep_error" role="alert"><t t-esc="workReport.shareError"/></p>
+                        <button t-if="workReport.shareError &amp;&amp; !workReport.shareReady" type="button"
+                                class="o_ep_share_cancel" t-on-click="reportShareCancel">Cerrar</button>
                     </div>
                     <div t-if="workReport.confirmDelete" class="o_ep_delete_confirmation" role="alertdialog"
                          aria-labelledby="o_ep_delete_title" aria-describedby="o_ep_delete_details">

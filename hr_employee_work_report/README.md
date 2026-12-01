@@ -1,6 +1,17 @@
 # ÓPTIMA — Parte de trabajo móvil · Odoo 18 Community
 
-**Versión: 18.0.1.5.0**. Este módulo complementa `hr_attendance_employee_portal` y mantiene los partes accesibles desde su tarea, sin aplicación independiente.
+**Versión: 18.0.1.5.2**. Este módulo complementa `hr_attendance_employee_portal` y mantiene los partes accesibles desde su tarea, sin aplicación independiente.
+
+
+## Nueva opción Compartir PDF (18.0.1.5.2)
+
+- En **Editar borrador** aparecen **Previsualizar** y **Compartir** en dos columnas; **Eliminar borrador** aparece debajo, separado, únicamente para quien creó el parte.
+- Al pulsar **Compartir**, se guardan las respuestas pendientes y se obtiene por la ruta existente un PDF actualizado, autorizado para el operario con PIN. **No se archiva ni se cierra el borrador**, ni se crean partes de horas.
+- El archivo se mantiene únicamente en la memoria del navegador. La pantalla muestra **Compartir en el móvil** (menú nativo de aplicaciones) y **Descargar PDF**. El segundo toque en «Compartir en el móvil» es necesario para conservar la activación de usuario exigida por los navegadores.
+- Se requiere **HTTPS** y un navegador compatible para compartir directamente un PDF a WhatsApp u otras apps. En `http://IP:puerto`, únicamente se ofrece **Descargar PDF** para compartirlo manualmente. `localhost` puede considerarse contexto seguro, pero eso no garantiza soporte de archivos en todos los navegadores.
+- El PDF se obtiene únicamente desde una ruta previamente protegida por sesión PIN y pertenencia al parte. No se crea un link de descarga público ni se cambia el módulo S3.
+- Si hay partidas/materiales/albaranes escritos pero aún sin «Añadir», se avisa para que se guarden antes de generar la copia a compartir.
+- Versión de ejemplo: actualizar con `-u hr_employee_work_report`, reiniciar, recargar navegador; **no generar nuevas URLs**.
 
 ## Novedades
 
@@ -10,7 +21,7 @@
 - La hora elegida se fija individualmente en los nuevos partes. Los cambios de ajustes no modifican borradores existentes. Los borradores anteriores a esta versión conservan la medianoche.
 - Tras el cierre, un cron selecciona **UN archivo** por ejecución (cada minuto) y lo sube por streaming multipart a S3 mediante el cliente S3 configurado en el módulo `aglow_s3_attachment_storage`. El archivo definitivo se relaciona con `project.task` y se verifica su existencia antes de borrar el temporal.
 - Los fallos de S3 permanecen pendientes y se reintentan con retardo creciente. Un segundo cron recorre y recupera **adjuntos ordinarios de Odoo que se quedaron en el filestore local** por una caída de S3, con verificación HEAD antes de limpiar.
-- El PDF del parte muestra una lista con los nombres de los ficheros asociados, sin incrustar los vídeos ni el audio en el documento.
+- Los adjuntos multimedia no se listan en el PDF del parte; quedan asociados a la tarea del PV una vez procesados.
 
 ## Antes de actualizar
 
