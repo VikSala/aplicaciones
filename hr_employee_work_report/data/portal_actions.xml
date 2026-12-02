@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Las opciones del administrador no se sobrescriben al actualizar el módulo. -->
+    <data noupdate="1">
+        <record id="portal_action_work_report" model="hr.employee.portal.action">
+            <field name="code">work_report</field>
+            <field name="name">Parte de trabajo</field>
+            <field name="description">Crear o editar partes</field>
+            <field name="icon">fa-clipboard</field>
+            <field name="sequence">20</field>
+        </record>
+    </data>
+    <!-- En instalaciones existentes se ejecuta durante -u hr_employee_work_report. -->
+    <function model="hr.employee.portal.action" name="initialize_work_report_department"/>
+</odoo>

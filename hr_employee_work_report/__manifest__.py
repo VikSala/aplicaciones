@@ -1,12 +1,13 @@
 {
-    "name": "Partes de trabajo - Portal del empleado (compartir PDF)",
+    "name": "Partes de trabajo - Portal del empleado",
     "summary": "Partes móviles, adjuntos S3, cierre configurable y compartir PDF",
-    "version": "18.0.1.5.2",
+    "version": "18.0.1.5.5",
     "category": "Project",
     "license": "LGPL-3",
     "depends": ["hr_attendance_employee_portal", "sale_project", "hr_timesheet", "aglow_s3_attachment_storage"],
     "data": [
         "security/ir.model.access.csv",
+        "data/portal_actions.xml",
         "data/ir_sequence.xml",
         "data/ir_cron.xml",
         "data/ir_cron_media.xml",

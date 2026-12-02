@@ -177,6 +177,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     reportAutosave() {
         this.reportResetShare();
         if (!this.reportActiveId()) return;
+        // Deja completar ambos extremos del segundo tramo antes de guardar.
+        if (this.workReport.form.work2_enabled &&
+            (!HHMM.test(this.workReport.form.work2_start || "") ||
+             !HHMM.test(this.workReport.form.work2_end || ""))) {
+            this.workReport.saveStatus = "pending";
+            return;
+        }
         this._reportFormGeneration++;
         this.workReport.saveStatus = "pending";
         if (this._reportFormTimer) clearTimeout(this._reportFormTimer);
@@ -202,6 +209,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         if (field === "work2_enabled" && !value) {
             form.work2_start = ""; form.work2_end = "";
         }
+        if (field === "work2_enabled" && value) return;
         this.reportAutosave();
     },
 
@@ -418,11 +426,11 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     reportWizardSteps() {
         const f = this.workReport.form;
         return ["pv", ...(this.workReport.tasks.length > 1 ? ["task"] : []), "type",
+            "work_1", "work2_choice", ...(f.work2_enabled ? ["work_2"] : []),
             ...(this.workReport.type === "collective" ? ["participants"] : []),
             "vehicle", "finished", "travel_choice",
             ...(f.travel1_enabled ? ["travel_1", "travel2_choice"] : []),
             ...(f.travel1_enabled && f.travel2_enabled ? ["travel_2"] : []),
-            "work_1", "work2_choice", ...(f.work2_enabled ? ["work_2"] : []),
             "work_lines", "materials_choice",
             ...(this.workReport.materialEnabled ? ["materials"] : []),
             "deliveries_choice", ...(this.workReport.deliveryEnabled ? ["deliveries"] : []),
@@ -438,11 +446,41 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         return `${Math.round((this.reportWizardIndex() / steps.length) * 100)}%`;
     },
 
+    reportRequireWorkHours(includeSecond = false) {
+        const f = this.workReport.form;
+        const minutes = (value) => {
+            if (!HHMM.test(value || "")) return null;
+            const [hour, minute] = value.split(":").map(Number);
+            return hour * 60 + minute;
+        };
+        const start1 = minutes(f.work1_start), end1 = minutes(f.work1_end);
+        if (start1 === null || end1 === null || end1 <= start1) {
+            this.workReport.error = "El primer intervalo es obligatorio: indica Inicio 1 y Fin 1, con fin posterior al inicio.";
+            return false;
+        }
+        if (includeSecond && f.work2_enabled) {
+            const start2 = minutes(f.work2_start), end2 = minutes(f.work2_end);
+            if (start2 === null || end2 === null || end2 <= start2) {
+                this.workReport.error = "Completa el segundo intervalo: Inicio 2 y Fin 2 deben ser válidos.";
+                return false;
+            }
+            if (Math.max(start1, start2) < Math.min(end1, end2)) {
+                this.workReport.error = "Los intervalos de trabajo no pueden solaparse.";
+                return false;
+            }
+        }
+        return true;
+    },
+
     async reportEnsureDraft() {
         const payload = {
             order_id: this.workReport.selectedOrderId,
             task_id: this.workReport.taskId,
             report_type: this.workReport.type,
+            ...(!this.workReport.draftId ? {
+                work1_start: this.workReport.form.work1_start,
+                work1_end: this.workReport.form.work1_end,
+            } : {}),
         };
         const result = this.workReport.draftId
             ? await this.reportRequest("update", { report_id: this.workReport.draftId, ...payload })
@@ -465,6 +503,8 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             this.workReport.error = "Selecciona la tarea del trabajo.";
             return;
         }
+        if (step === "work_1" && !this.reportRequireWorkHours()) return;
+        if (step === "work_2" && !this.reportRequireWorkHours(true)) return;
         if (step === "materials" && this.reportHasUnadded("material")) {
             this.workReport.error = "Pulsa «Añadir material» antes de continuar.";
             return;
@@ -486,16 +526,22 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                     return;
                 }
                 if (!this.workReport.taskId) throw new Error("Este PV no tiene una tarea válida.");
-                await this.reportEnsureDraft();
                 this.workReport.step = "type";
                 return;
             }
             if (step === "task") {
-                await this.reportEnsureDraft();
                 this.workReport.step = "type";
                 return;
             }
-            if (step === "type") await this.reportEnsureDraft();
+            if (step === "type") {
+                this.workReport.step = "work_1";
+                return;
+            }
+            if (step === "work_1") await this.reportEnsureDraft();
+            if (step === "work2_choice" && this.workReport.form.work2_enabled) {
+                this.workReport.step = "work_2";
+                return;
+            }
             if (this.reportActiveId() && !(await this.reportFlushAll())) return;
             const steps = this.reportWizardSteps();
             const next = steps[steps.indexOf(step) + 1];

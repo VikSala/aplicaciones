@@ -27,7 +27,7 @@ def personal_employee(token):
     )
 
 
-def authorized_employee():
+def authorized_employee(action=None):
     """Revalida credencial de la sesion frente a la URL actual (revocacion inmediata)."""
     session_info = request.session.get(SESSION_KEY) or {}
     if not isinstance(session_info, dict):
@@ -39,6 +39,10 @@ def authorized_employee():
         return request.env["hr.employee"].sudo().browse()
     if expires_at <= time.time():
         request.session.pop(SESSION_KEY, None)
+        return request.env["hr.employee"].sudo().browse()
+    # Vincular la sesión PIN a la acción que se autenticó. Para sesiones
+    # anteriores a esta versión solo se conserva la compatibilidad con partes.
+    if action is not None and session_info.get("action", "work_report") != action:
         return request.env["hr.employee"].sudo().browse()
     employee = request.env["hr.employee"].sudo().browse(employee_id).exists()
     if not employee or not employee.allow_kiosk_access or not employee.employee_kiosk_key:
@@ -65,6 +69,7 @@ class EmployeePortal(http.Controller):
             "is_personal": True,
             "employee_id": employee.id,
             "employee_name": employee.name,
+            "cards": request.env["hr.employee.portal.action"].sudo().employee_cards(employee),
         }
 
     @http.route("/hr_employee_portal/identity", type="json", auth="public")
@@ -78,10 +83,14 @@ class EmployeePortal(http.Controller):
             return {"is_personal": False}
         if employee.id != requested_id:
             return {"is_personal": False}
-        return {"is_personal": True, "employee_name": employee.name}
+        return {
+            "is_personal": True,
+            "employee_name": employee.name,
+            "cards": request.env["hr.employee.portal.action"].sudo().employee_cards(employee),
+        }
 
     @http.route("/hr_employee_portal/authenticate", type="json", auth="public")
-    def portal_authenticate(self, token=None, employee_id=None, pin=None):
+    def portal_authenticate(self, token=None, employee_id=None, pin=None, action="work_report"):
         employee = personal_employee(token)
         try:
             employee_matches = employee and employee.id == int(employee_id)
@@ -89,6 +98,9 @@ class EmployeePortal(http.Controller):
             employee_matches = False
         if not employee_matches:
             return {"ok": False, "message": "Enlace personal no valido."}
+        if not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, action) or action == "attendance":
+            request.session.pop(SESSION_KEY, None)
+            return {"ok": False, "message": "No tienes acceso a esta acción desde tu departamento."}
         if not isinstance(pin, str) or not (1 <= len(pin) <= 32):
             return {"ok": False, "message": "Introduce tu PIN."}
 
@@ -119,6 +131,7 @@ class EmployeePortal(http.Controller):
         employee.write({"portal_pin_failed_attempts": 0, "portal_pin_locked_until": False})
         request.session[SESSION_KEY] = {
             "employee_id": employee.id,
+            "action": action,
             "key_hash": hashlib.sha256(token.encode()).hexdigest(),
             "expires_at": int(time.time()) + SESSION_TTL_SECONDS,
         }

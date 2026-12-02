@@ -55,3 +55,13 @@
 7. Comprueba que **Partes de trabajo** sigue sin aparecer como aplicación independiente.
 
 > **Validación**: sintaxis Python y JavaScript, XML, integridad de manifiesto y pruebas aisladas de fecha límite, horario de verano y firmas de archivo. No se han ejecutado Odoo, PostgreSQL, el renderizador PDF ni un S3 real en este entorno. Se debe validar en la instancia de pruebas antes de producción.
+
+
+## Acceso por departamento – 18.0.1.5.5
+
+- La tarjeta **Parte de trabajo** solo aparece para los departamentos a los que el administrador haya asignado esa tarjeta.
+- Durante la actualización se intenta asignar **una única vez** la tarjeta a los departamentos cuyo nombre sea `Técnico` (comparación insensible a mayúsculas y tildes). Si no existe ninguno, el administrador debe asignarlo manualmente en la ficha del departamento.
+- Después de la configuración inicial, las actualizaciones **no modifican** la asignación del administrador.
+- Las rutas públicas, previsualizaciones PDF y archivos multimedia comprueban de nuevo el departamento autorizado, también si había una sesión PIN abierta.
+- Un empleado que pase a otro departamento no podrá abrir sus borradores desde el portal mientras no tenga permiso para la tarjeta, aunque siga siendo participante. Los responsables podrán seguir gestionando el parte desde Odoo.
+- Las funciones de integración nocturna, horas y S3 no cambian.

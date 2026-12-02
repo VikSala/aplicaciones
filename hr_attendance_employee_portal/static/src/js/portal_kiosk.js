@@ -10,7 +10,7 @@ import attendanceApp from "@hr_attendance/public_kiosk/public_kiosk_app";
 patch(attendanceApp.kioskAttendanceApp.prototype, {
     setup() {
         super.setup(...arguments);
-        this.portalState = useState({ pin: "", loading: false, error: "", employeeName: "" });
+        this.portalState = useState({ pin: "", loading: false, error: "", employeeName: "", cards: [], action: "" });
         this.portalEmployeeId = null;
         // El logo del portal se decide antes del primer render; el quiosco
         // general y la imagen corporativa de documentos permanecen intactos.
@@ -24,6 +24,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                     // llega al menu sin pasar por la pantalla de seleccion.
                     this.portalEmployeeId = branding.employee_id;
                     this.portalState.employeeName = branding.employee_name;
+                    this.portalState.cards = branding.cards || [];
                     this.companyImageUrl =
                         "/hr_attendance_employee_portal/static/src/img/optima_portal.png";
                     this.switchDisplay("portal_menu");
@@ -47,6 +48,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 this.companyImageUrl =
                     "/hr_attendance_employee_portal/static/src/img/optima_portal.png";
                 this.portalState.employeeName = info.employee_name || "";
+                this.portalState.cards = info.cards || [];
                 this.switchDisplay("portal_menu");
                 return;
             }
@@ -92,10 +94,23 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         return super.kioskConfirm(this.portalEmployeeId);
     },
 
-    portalChooseWorkReport() {
+    portalChooseAction(code) {
+        // La comprobación de permisos real se repite en el servidor al
+        // autenticar y al ejecutar cada acción.
+        if (!this.portalState.cards.some((card) => card.code === code)) return;
+        this.portalState.action = code;
         this.portalState.pin = "";
         this.portalState.error = "";
         this.switchDisplay("portal_pin");
+    },
+
+    async portalLaunchAction(code) {
+        // Otros addons pueden ampliar este método para acciones futuras.
+        if (code === "work_report" && typeof this.portalOpenReports === "function") {
+            await this.portalOpenReports();
+            return true;
+        }
+        return false;
     },
 
     async portalPinSubmit() {
@@ -109,16 +124,16 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 token: this.props.token,
                 employee_id: this.portalEmployeeId,
                 pin: this.portalState.pin,
+                action: this.portalState.action,
             });
             if (!result || !result.ok) {
                 this.portalState.error = result?.message || "No se ha podido comprobar el PIN.";
                 return;
             }
             this.portalState.pin = "";
-            if (typeof this.portalOpenReports === "function") {
-                await this.portalOpenReports();
-            } else {
-                this.portalState.error = "Instala el módulo de partes de trabajo para continuar.";
+            const launched = await this.portalLaunchAction(this.portalState.action);
+            if (!launched) {
+                this.portalState.error = "Esta función todavía no está disponible.";
             }
         } catch (_error) {
             this.portalState.error = "No hay conexión. Comprueba la red e inténtalo de nuevo.";

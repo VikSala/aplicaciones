@@ -11,13 +11,14 @@ from pathlib import Path
 from werkzeug.wsgi import wrap_file
 from odoo.http import Response
 from odoo import fields
+from odoo.exceptions import ValidationError
 
 from odoo import http
 from odoo.http import request
 from odoo.osv import expression
 
 from odoo.addons.hr_attendance_employee_portal.controllers.main import authorized_employee
-from odoo.addons.hr_employee_work_report.models.work_report import current_work_date, close_deadline_utc
+from odoo.addons.hr_employee_work_report.models.work_report import current_work_date, close_deadline_utc, valid_work_hours
 from odoo.addons.hr_employee_work_report.models.settings import configured_close_time
 from odoo.addons.hr_employee_work_report.models.media import (
     EXT_MIME, MAX_FILES, MAX_TOTAL, MAX_FILE_SIZE, _valid_magic, staging_path,
@@ -106,9 +107,11 @@ def _report_data(report, include_images=True):
 class EmployeeWorkReportPortal(http.Controller):
     @staticmethod
     def _employee_or_error():
-        employee = authorized_employee()
+        employee = authorized_employee("work_report")
         if not employee:
             return None, _reply_error("Sesion caducada. Introduce de nuevo tu PIN.", "unauthorized")
+        if not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, "work_report"):
+            return None, _reply_error("Tu departamento no tiene acceso a los partes de trabajo.", "forbidden")
         return employee, None
 
     @staticmethod
@@ -194,7 +197,8 @@ class EmployeeWorkReportPortal(http.Controller):
         return {"ok": True, "reports": [_report_data(report, include_images=False) for report in reports]}
 
     @http.route("/hr_employee_portal/work_report/create", type="json", auth="public")
-    def create_report(self, order_id=None, task_id=None, report_type="individual"):
+    def create_report(self, order_id=None, task_id=None, report_type="individual",
+                      work1_start=None, work1_end=None):
         employee, err = self._employee_or_error()
         if err:
             return err
@@ -203,6 +207,10 @@ class EmployeeWorkReportPortal(http.Controller):
         order, task, err = self._check_order_task(order_id, task_id)
         if err:
             return err
+        try:
+            valid_work_hours(work1_start, work1_end)
+        except ValidationError as exc:
+            return _reply_error(str(exc))
         deadline = close_deadline_utc(current_work_date(), configured_close_time(request.env))
         if fields.Datetime.now() >= deadline:
             return _reply_error("El horario de cierre de hoy ya ha pasado. No se pueden abrir nuevos partes.", "expired")
@@ -212,6 +220,8 @@ class EmployeeWorkReportPortal(http.Controller):
             "order_id": order.id,
             "task_id": task.id,
             "report_type": report_type,
+            "work1_start": work1_start,
+            "work1_end": work1_end,
             "work_date": current_work_date(),
             "state": "draft",
             "portal_created": True,
@@ -322,7 +332,11 @@ class EmployeeWorkReportPortal(http.Controller):
             vals["travel2_enabled"] = False
             vals.update({key: False for key in ("travel2_depart", "travel2_arrive", "travel2_from", "travel2_to")})
         if vals:
-            report.write(vals)
+            try:
+                with request.env.cr.savepoint():
+                    report.write(vals)
+            except ValidationError as exc:
+                return _reply_error(str(exc))
         return {"ok": True, "report": _report_data(report)}
 
     @http.route("/hr_employee_portal/work_report/line/add", type="json", auth="public")
@@ -511,8 +525,8 @@ class EmployeeWorkReportPortal(http.Controller):
     )
     def preview_pdf(self, report_id, **kwargs):
         """El PDF solo es visible para un participante con sesión PIN válida."""
-        employee = authorized_employee()
-        if not employee:
+        employee = authorized_employee("work_report")
+        if not employee or not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, "work_report"):
             return request.not_found()
         report = request.env["employee.work.report"].sudo().search([
             ("id", "=", report_id), ("participant_ids", "in", [employee.id]),
@@ -647,8 +661,8 @@ class EmployeeWorkReportPortal(http.Controller):
     @http.route("/hr_employee_portal/work_report/media/view/<int:report_id>/<int:media_id>",
                 type="http", auth="public", methods=["GET"], csrf=False)
     def media_view(self, report_id, media_id):
-        employee = authorized_employee()
-        if not employee:
+        employee = authorized_employee("work_report")
+        if not employee or not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, "work_report"):
             return request.not_found()
         row = request.env["employee.work.report.media"].sudo().search([
             ("id", "=", media_id), ("report_id", "=", report_id),

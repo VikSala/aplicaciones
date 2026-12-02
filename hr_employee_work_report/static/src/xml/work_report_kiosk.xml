@@ -198,7 +198,7 @@
                     </t>
                     <t t-elif="workReport.step === 'work_1'">
                         <h2 class="o_ep_title">¿A qué hora has comenzado y terminado?</h2>
-                        <p class="o_ep_hint">Primer intervalo de trabajo. No modifica tus fichajes.</p>
+                        <p class="o_ep_hint">Obligatorio para crear el borrador. Indica Inicio 1 y Fin 1; no modifica tus fichajes.</p>
                         <div class="o_ep_two_fields">
                             <div><label class="o_ep_label" for="o_ep_w1_start">Inicio 1</label>
                                 <input id="o_ep_w1_start" class="o_ep_input" type="time" t-model="workReport.form.work1_start"

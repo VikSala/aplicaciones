@@ -56,6 +56,32 @@ def closure_retry_delay(attempt_number):
     return min(120, 5 * 2 ** min(max(attempt_number - 1, 0), 5))
 
 
+def valid_work_hours(work1_start, work1_end, work2_enabled=False,
+                     work2_start=False, work2_end=False):
+    """Devuelve las horas efectivas, o ValidationError para intervalos no válidos.
+
+    Todos los empleados del parte colectivo comparten estos intervalos.
+    No cuentan desplazamientos ni horas del quiosco de asistencias.
+    """
+    def to_minutes(value):
+        if not value or not isinstance(value, str) or not HHMM.fullmatch(value):
+            raise ValidationError(_("Debes indicar un inicio y un fin de trabajo válidos (HH:MM)."))
+        hour, minute = map(int, value.split(":"))
+        return 60 * hour + minute
+
+    intervals = [(to_minutes(work1_start), to_minutes(work1_end))]
+    if work2_enabled:
+        intervals.append((to_minutes(work2_start), to_minutes(work2_end)))
+    for first, last in intervals:
+        if last <= first:
+            raise ValidationError(_("La hora de fin debe ser posterior al inicio, en el mismo día."))
+    if len(intervals) == 2:
+        (start1, end1), (start2, end2) = intervals
+        if max(start1, start2) < min(end1, end2):
+            raise ValidationError(_("Los dos intervalos de trabajo no pueden solaparse."))
+    return sum(last - first for first, last in intervals) / 60.0
+
+
 @lru_cache(maxsize=1)
 def _optima_report_logo_data_uri():
     """Logo del portal incrustado en el documento, sin consultas HTTP a Odoo."""
@@ -183,27 +209,11 @@ class EmployeeWorkReport(models.Model):
                 and fields.Datetime.now() < self._actual_deadline())
 
     def _hours_from_intervals(self):
-        """Horas de trabajo efectivas; nunca incluir desplazamientos ni asistencia.
-
-        El intervalo 2 es opcional. Se rechazan horas incompletas, intervalos
-        invertidos y solapamientos, en vez de crear imputaciones ficticias.
-        """
         self.ensure_one()
-        def minute(hhmm):
-            if not hhmm or not HHMM.fullmatch(hhmm):
-                raise ValidationError(_("El parte %s no tiene horas de trabajo válidas.") % self.name)
-            hours, minutes = map(int, hhmm.split(":"))
-            return hours * 60 + minutes
-
-        spans = [(minute(self.work1_start), minute(self.work1_end))]
-        if self.work2_enabled:
-            spans.append((minute(self.work2_start), minute(self.work2_end)))
-        for first, last in spans:
-            if last <= first:
-                raise ValidationError(_("En el parte %s el fin debe ser posterior al inicio (mismo día).") % self.name)
-        if len(spans) == 2 and spans[0][0] < spans[1][1] and spans[1][0] < spans[0][1]:
-            raise ValidationError(_("En el parte %s se solapan los intervalos de trabajo.") % self.name)
-        return sum(end - start for start, end in spans) / 60.0
+        return valid_work_hours(
+            self.work1_start, self.work1_end, self.work2_enabled,
+            self.work2_start, self.work2_end,
+        )
 
     def _ensure_timesheets(self):
         """Una línea por participante; idempotente incluso ante reintentos."""
@@ -292,6 +302,9 @@ class EmployeeWorkReport(models.Model):
             attempts = report.close_attempts + 1
             try:
                 with self.env.cr.savepoint():
+                    # No cerrar como correcto un parte antiguo incompleto: sin
+                    # intervalos nunca se podrían generar sus líneas de horas.
+                    report._hours_from_intervals()
                     report.write({
                         "state": "closed", "closed_at": fields.Datetime.now(),
                         "close_status": "success", "close_attempts": attempts,
@@ -442,9 +455,23 @@ class EmployeeWorkReport(models.Model):
                 ):
                     raise ValidationError(_("La tarea no está relacionada con el PV indicado."))
 
+    @api.constrains("work1_start", "work1_end", "work2_enabled", "work2_start", "work2_end")
+    def _check_valid_work_hours(self):
+        # Borradores anteriores podrían no tener horas: se validarán al editar
+        # o intentar cerrarlos; no se ejecuta una migración destructiva.
+        for report in self:
+            if report.portal_created:
+                report._hours_from_intervals()
+
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
+            if vals.get("portal_created"):
+                valid_work_hours(
+                    vals.get("work1_start"), vals.get("work1_end"),
+                    vals.get("work2_enabled", False),
+                    vals.get("work2_start"), vals.get("work2_end"),
+                )
             if "deadline_at" not in vals:
                 vals["deadline_at"] = close_deadline_utc(
                     vals.get("work_date") or current_work_date(), configured_close_time(self.env)
@@ -455,11 +482,45 @@ class EmployeeWorkReport(models.Model):
                 vals["name"] = self.env["ir.sequence"].next_by_code("employee.work.report") or "Nuevo"
         return super().create(vals_list)
 
+    def action_delete_from_task(self):
+        """Eliminar un duplicado desde el formulario de la tarea, con confirmación.
+
+        Se eliminan únicamente las horas/adjuntos generados POR este parte,
+        no las imputaciones manuales ni otros ficheros de la tarea.
+        """
+        if not (self.env.user.has_group("hr_attendance.group_hr_attendance_manager")
+                or self.env.user.has_group("project.group_project_manager")):
+            raise UserError(_("Solo un responsable de Proyecto o Asistencias puede eliminar un parte."))
+        self.unlink()
+        return {"type": "ir.actions.act_window_close"}
+
     def unlink(self):
-        # Borrado del parte desde el portal: conservar la consistencia con
-        # el área temporal hasta después del commit.
-        self.mapped("media_ids").unlink()
-        return super().unlink()
+        """Quitar referencias generadas antes de borrar, sin dejar huérfanos.
+
+        account.analytic.line.work_report_id es restrict, por lo que debemos
+        eliminar antes las líneas creadas por este parte. Los adjuntos pueden
+        compartir store_fname; nunca se elimina manualmente un objeto S3.
+        """
+        media = self.mapped("media_ids")
+        pdfs = self.mapped("pdf_attachment_id").exists()
+        attachments = (pdfs | media.mapped("attachment_id")).exists()
+        # No borrar adjuntos referenciados por otro parte, ni los documentos
+        # de la tarea ajenos a esta funcionalidad.
+        attachments_to_delete = self.env["ir.attachment"]
+        for att in attachments:
+            other_pdf = self.search_count([
+                ("id", "not in", self.ids), ("pdf_attachment_id", "=", att.id),
+            ])
+            other_media = self.env["employee.work.report.media"].search_count([
+                ("report_id", "not in", self.ids), ("attachment_id", "=", att.id),
+            ])
+            if not (other_pdf or other_media):
+                attachments_to_delete |= att
+        self.mapped("timesheet_ids").sudo().unlink()
+        media.unlink()   # temporales tras commit (no durante la transacción)
+        result = super().unlink()
+        attachments_to_delete.sudo().unlink()
+        return result
 
     def write(self, vals):
         if "work_date" in vals and "deadline_at" not in vals:
@@ -498,6 +559,14 @@ class EmployeeWorkReportMaterial(models.Model):
 
     # No aplicar NOT NULL SQL sobre registros de fases anteriores que podrían
     # carecer de SKU: se obliga para todas las altas y cambios de SKU nuevos.
+    @api.constrains("work1_start", "work1_end", "work2_enabled", "work2_start", "work2_end")
+    def _check_valid_work_hours(self):
+        # Borradores anteriores podrían no tener horas: se validarán al editar
+        # o intentar cerrarlos; no se ejecuta una migración destructiva.
+        for report in self:
+            if report.portal_created:
+                report._hours_from_intervals()
+
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:

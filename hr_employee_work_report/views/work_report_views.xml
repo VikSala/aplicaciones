@@ -190,6 +190,13 @@
                         Los borradores vencen a la hora configurada de Madrid (00:00 por defecto). La tarea programada cierra el parte, adjunta un PDF a su tarea y registra una línea de horas por participante. Si falla una integración, la registra y la reintenta sin duplicar registros. Los partes ya cerrados antes de actualizar requieren activar la integración manualmente.
                     </div>
                 </sheet>
+                <footer>
+                    <button name="action_delete_from_task" type="object"
+                            string="Eliminar parte" class="btn-danger"
+                            groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager"
+                            confirm="¿Eliminar definitivamente este parte? Se eliminarán sus horas imputadas automáticamente, su PDF y sus adjuntos multimedia. No se puede deshacer."/>
+                    <button string="Cerrar" special="cancel" class="btn-secondary"/>
+                </footer>
             </form>
         </field>
     </record>

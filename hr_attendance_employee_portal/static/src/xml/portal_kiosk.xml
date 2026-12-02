@@ -23,11 +23,13 @@
                             <span class="o_ep_action_name">Fichar</span>
                             <span class="o_ep_action_detail">Entrada o salida</span>
                         </button>
-                        <button class="o_ep_action" t-on-click="portalChooseWorkReport" type="button">
-                            <i class="fa fa-clipboard o_ep_action_icon" aria-hidden="true"/>
-                            <span class="o_ep_action_name">Parte de trabajo</span>
-                            <span class="o_ep_action_detail">Crear o editar partes</span>
-                        </button>
+                        <t t-foreach="portalState.cards" t-as="card" t-key="card.code">
+                            <button class="o_ep_action" t-on-click="() => portalChooseAction(card.code)" type="button">
+                                <i t-att-class="'fa ' + card.icon + ' o_ep_action_icon'" aria-hidden="true"/>
+                                <span class="o_ep_action_name"><t t-esc="card.name"/></span>
+                                <span class="o_ep_action_detail"><t t-esc="card.description"/></span>
+                            </button>
+                        </t>
                     </div>
                 </section>
             </t>
@@ -44,7 +46,7 @@
                     <button class="o_ep_primary" type="button" t-on-click="portalPinSubmit"
                             t-att-disabled="portalState.loading || !portalState.pin">
                         <t t-if="portalState.loading">Comprobando...</t>
-                        <t t-else="">Acceder a partes <i class="fa fa-arrow-right ms-2"/></t>
+                        <t t-else="">Acceder <i class="fa fa-arrow-right ms-2"/></t>
                     </button>
                     <button class="o_ep_text_button" type="button" t-on-click="kioskReturn">Volver al menú</button>
                 </section>
