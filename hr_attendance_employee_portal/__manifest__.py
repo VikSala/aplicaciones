@@ -1,7 +1,7 @@
 {
     "name": "Portal personal del empleado - Quiosco",
     "summary": "Menu movil de acciones y autenticacion PIN sin registrar asistencias",
-    "version": "18.0.1.0.6",
+    "version": "18.0.1.0.8",
     "category": "Human Resources/Attendances",
     "license": "LGPL-3",
     "depends": ["hr_attendance_employee_allow_kiosk_custom"],

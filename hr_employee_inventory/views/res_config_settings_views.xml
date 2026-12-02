@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_portal_inventory" model="ir.ui.view">
+        <field name="name">res.config.settings.portal.inventory</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base_setup.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='general_settings']" position="inside">
+                <block title="Inventario del portal del empleado" name="hr_employee_inventory_settings">
+                    <setting string="Ubicación base del inventario" id="portal_inventory_base_location"
+                             help="Ubicación de stock predeterminada al añadir un SKU desde el móvil.">
+                        <field name="portal_inventory_base_location_id" options="{'no_create': True, 'no_open': True}"/>
+                        <div class="text-muted mt8">Las ubicaciones adicionales se configuran en cada producto, pestaña Inventario.</div>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -28,7 +28,11 @@ def personal_employee(token):
 
 
 def authorized_employee(action=None):
-    """Revalida credencial de la sesion frente a la URL actual (revocacion inmediata)."""
+    """Revalida identidad, expiración y autorización de acción en cada RPC.
+
+    El PIN se introduce una vez por sesión personal, pero no concede permisos
+    sobre departamentos/tarjetas que el empleado no tenga autorizados.
+    """
     session_info = request.session.get(SESSION_KEY) or {}
     if not isinstance(session_info, dict):
         return request.env["hr.employee"].sudo().browse()
@@ -40,15 +44,16 @@ def authorized_employee(action=None):
     if expires_at <= time.time():
         request.session.pop(SESSION_KEY, None)
         return request.env["hr.employee"].sudo().browse()
-    # Vincular la sesión PIN a la acción que se autenticó. Para sesiones
-    # anteriores a esta versión solo se conserva la compatibilidad con partes.
-    if action is not None and session_info.get("action", "work_report") != action:
-        return request.env["hr.employee"].sudo().browse()
     employee = request.env["hr.employee"].sudo().browse(employee_id).exists()
     if not employee or not employee.allow_kiosk_access or not employee.employee_kiosk_key:
         return request.env["hr.employee"].sudo().browse()
     key_hash = hashlib.sha256(employee.employee_kiosk_key.encode()).hexdigest()
     if not hmac.compare_digest(str(session_info.get("key_hash", "")), key_hash):
+        request.session.pop(SESSION_KEY, None)
+        return request.env["hr.employee"].sudo().browse()
+    # El PIN identifica al empleado durante la sesión, NO autoriza por sí
+    # solo todas las tarjetas. Comprobar cada acción en cada petición.
+    if action is not None and not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, action):
         return request.env["hr.employee"].sudo().browse()
     # Caducidad por inactividad, sin guardar PIN ni token en la sesion.
     session_info["expires_at"] = int(time.time()) + SESSION_TTL_SECONDS
@@ -88,6 +93,27 @@ class EmployeePortal(http.Controller):
             "employee_name": employee.name,
             "cards": request.env["hr.employee.portal.action"].sudo().employee_cards(employee),
         }
+
+    @http.route("/hr_employee_portal/session_status", type="json", auth="public")
+    def portal_session_status(self, token=None, employee_id=None, action=None):
+        """Sesión compartida entre tarjetas, nunca compartida entre empleados.
+
+        Se comprueban URL, empleado, caducidad y autorización por departamento.
+        No basta con que el navegador marque localmente la sesión como activa.
+        """
+        employee = personal_employee(token)
+        try:
+            matches = bool(employee and employee.id == int(employee_id))
+        except (ValueError, TypeError):
+            matches = False
+        if not matches:
+            return {"ok": False, "code": "pin_required"}
+        if action is not None and not request.env["hr.employee.portal.action"].sudo().employee_has_action(employee, action):
+            return {"ok": False, "code": "forbidden", "message": "Tu departamento no tiene acceso a esta función."}
+        authenticated = authorized_employee(action=action)
+        if not authenticated or authenticated.id != employee.id:
+            return {"ok": False, "code": "pin_required"}
+        return {"ok": True, "employee_id": employee.id}
 
     @http.route("/hr_employee_portal/authenticate", type="json", auth="public")
     def portal_authenticate(self, token=None, employee_id=None, pin=None, action="work_report"):
@@ -131,7 +157,8 @@ class EmployeePortal(http.Controller):
         employee.write({"portal_pin_failed_attempts": 0, "portal_pin_locked_until": False})
         request.session[SESSION_KEY] = {
             "employee_id": employee.id,
-            "action": action,
+            # Sesión de empleado, válida para cualquier acción permitida.
+            # Las autorizaciones se recalculan en cada RPC de cada módulo.
             "key_hash": hashlib.sha256(token.encode()).hexdigest(),
             "expires_at": int(time.time()) + SESSION_TTL_SECONDS,
         }

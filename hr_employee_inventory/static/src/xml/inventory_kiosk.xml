@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="hr_employee_inventory.kiosk_extension"
+       t-inherit="hr_attendance.public_kiosk_app" t-inherit-mode="extension">
+        <xpath expr="//CardLayout" position="inside">
+            <t t-if="this.state.active_display === 'inventory_home'">
+                <section class="o_ep_mobile_card o_ep_inventory_screen mx-auto" aria-label="Inventario del empleado">
+                    <div class="o_ep_inventory_header">
+                        <button class="o_ep_inventory_back" type="button" t-on-click="inventoryCancel"
+                                t-att-disabled="inventoryState.submitting">
+                            <i class="fa fa-arrow-left me-2"/> Portal
+                        </button>
+                        <span class="o_ep_eyebrow">INVENTARIO</span>
+                    </div>
+                    <h2 class="o_ep_title">Añadir existencias</h2>
+                    <t t-if="inventoryState.completed">
+                        <div class="o_ep_inventory_success" role="status">
+                            <i class="fa fa-check-circle fa-2x" aria-hidden="true"/>
+                            <h3>Inventario actualizado</h3>
+                            <p>Operación <strong t-esc="inventoryState.receipt"/> realizada correctamente.</p>
+                        </div>
+                        <button type="button" class="o_ep_primary" t-on-click="inventoryCancel">Volver al portal</button>
+                    </t>
+                    <t t-else="">
+                        <p class="o_ep_hint">Busca un SKU, selecciona su ubicación e indica cuántas unidades quieres incorporar.</p>
+                        <label class="o_ep_label" for="o_epi_sku">Buscar producto por SKU</label>
+                        <div class="o_ep_inventory_search">
+                            <input id="o_epi_sku" type="search" class="o_ep_input" placeholder="Introduce el SKU..."
+                                   t-model="inventoryState.query" maxlength="80"
+                                   t-on-keydown="inventoryOnSkuKeydown"/>
+                            <button type="button" class="o_ep_secondary" t-on-click="inventorySearch"
+                                    t-att-disabled="inventoryState.searching || !inventoryState.query.trim()">
+                                <i class="fa fa-search" aria-hidden="true"/>
+                                <span t-if="inventoryState.searching">...</span>
+                                <span t-else="">Buscar</span>
+                            </button>
+                        </div>
+                        <div t-if="inventoryState.products.length" class="o_ep_inventory_matches">
+                            <t t-foreach="inventoryState.products" t-as="product" t-key="product.id">
+                                <button type="button" class="o_ep_inventory_match"
+                                        t-on-click="() => this.inventorySelect(product)">
+                                    <strong t-esc="product.sku"/>
+                                    <span t-esc="product.name"/>
+                                    <small t-esc="product.uom"/>
+                                </button>
+                            </t>
+                        </div>
+                        <t t-if="inventoryState.selectedProduct">
+                            <div class="o_ep_inventory_selected">
+                                <div class="o_ep_inventory_product">
+                                    <i class="fa fa-check-circle" aria-hidden="true"/>
+                                    <span><strong t-esc="inventoryState.selectedProduct.sku"/>
+                                        <small t-esc="inventoryState.selectedProduct.name"/></span>
+                                </div>
+                                <label class="o_ep_label" for="o_epi_location">Ubicación</label>
+                                <select id="o_epi_location" class="o_ep_input" t-model="inventoryState.locationId">
+                                    <t t-foreach="inventoryState.selectedProduct.locations" t-as="loc" t-key="loc.id">
+                                        <option t-att-value="loc.id" t-esc="loc.name"/>
+                                    </t>
+                                </select>
+                                <label class="o_ep_label" for="o_epi_quantity">Número de unidades</label>
+                                <input id="o_epi_quantity" type="number" class="o_ep_input"
+                                       inputmode="decimal" min="0" step="any" t-model="inventoryState.quantity"/>
+                                <button type="button" class="o_ep_primary" t-on-click="inventoryAddLine">
+                                    <i class="fa fa-plus me-2"/> Añadir producto
+                                </button>
+                            </div>
+                        </t>
+                        <t t-if="inventoryState.lines.length">
+                            <h3 class="o_ep_inventory_subtitle">Productos añadidos (<t t-esc="inventoryState.lines.length"/>)</h3>
+                            <t t-foreach="inventoryState.lines" t-as="line" t-key="line.key">
+                                <div class="o_ep_inventory_line">
+                                    <div class="o_ep_inventory_line_info">
+                                        <strong t-esc="line.sku"/>
+                                        <span t-esc="line.name"/>
+                                        <small t-esc="line.location_name"/>
+                                        <small>+<t t-esc="line.quantity"/> <t t-esc="line.uom"/></small>
+                                    </div>
+                                    <button type="button" class="o_ep_inventory_remove" aria-label="Quitar producto"
+                                            t-on-click="() => this.inventoryRemoveLine(line.key)">
+                                        <i class="fa fa-times"/>
+                                    </button>
+                                </div>
+                            </t>
+                        </t>
+                        <t t-else="">
+                            <p class="o_ep_inventory_empty">Todavía no hay productos añadidos.</p>
+                        </t>
+                        <p t-if="inventoryState.error" class="o_ep_error" role="alert" t-esc="inventoryState.error"/>
+                        <div t-if="inventoryState.confirming" class="o_ep_inventory_confirm" role="group" aria-label="Confirmación de inventario">
+                            <h3>¿Confirmar incorporación?</h3>
+                            <p>Se sumarán las cantidades de <strong t-esc="inventoryState.lines.length"/>
+                                líneas a sus ubicaciones. Esta acción modifica el stock real.</p>
+                            <div class="o_ep_inventory_actions">
+                                <button type="button" class="o_ep_inventory_outline"
+                                        t-on-click="() => this.inventoryState.confirming = false"
+                                        t-att-disabled="inventoryState.submitting">Revisar</button>
+                                <button type="button" class="o_ep_primary" t-on-click="inventorySubmit"
+                                        t-att-disabled="inventoryState.submitting">
+                                    <t t-if="inventoryState.submitting">Aplicando...</t>
+                                    <t t-else="">Confirmar stock</t>
+                                </button>
+                            </div>
+                        </div>
+                        <div t-else="" class="o_ep_inventory_actions">
+                            <button type="button" class="o_ep_inventory_outline" t-on-click="inventoryCancel">Cancelar</button>
+                            <button type="button" class="o_ep_primary" t-on-click="inventoryPrepareConfirm"
+                                    t-att-disabled="!inventoryState.lines.length">Aceptar</button>
+                        </div>
+                    </t>
+                </section>
+            </t>
+        </xpath>
+    </t>
+</templates>

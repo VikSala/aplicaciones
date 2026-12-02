@@ -10,7 +10,10 @@ import attendanceApp from "@hr_attendance/public_kiosk/public_kiosk_app";
 patch(attendanceApp.kioskAttendanceApp.prototype, {
     setup() {
         super.setup(...arguments);
-        this.portalState = useState({ pin: "", loading: false, error: "", employeeName: "", cards: [], action: "" });
+        this.portalState = useState({
+            pin: "", loading: false, error: "", menuError: "",
+            employeeName: "", cards: [], action: "", authenticated: false,
+        });
         this.portalEmployeeId = null;
         // El logo del portal se decide antes del primer render; el quiosco
         // general y la imagen corporativa de documentos permanecen intactos.
@@ -28,6 +31,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                     this.companyImageUrl =
                         "/hr_attendance_employee_portal/static/src/img/optima_portal.png";
                     this.switchDisplay("portal_menu");
+                    await this.portalRefreshSession();
                 }
             } catch (_error) {
                 // Si falla la consulta se conserva el logo original de Odoo.
@@ -49,7 +53,9 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                     "/hr_attendance_employee_portal/static/src/img/optima_portal.png";
                 this.portalState.employeeName = info.employee_name || "";
                 this.portalState.cards = info.cards || [];
+                this.portalState.authenticated = false;
                 this.switchDisplay("portal_menu");
+                await this.portalRefreshSession();
                 return;
             }
         } catch (_error) {
@@ -94,14 +100,65 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         return super.kioskConfirm(this.portalEmployeeId);
     },
 
-    portalChooseAction(code) {
-        // La comprobación de permisos real se repite en el servidor al
-        // autenticar y al ejecutar cada acción.
-        if (!this.portalState.cards.some((card) => card.code === code)) return;
+    async portalRefreshSession(action = null) {
+        if (!this.portalEmployeeId) return { ok: false, code: "pin_required" };
+        const status = await rpc("/hr_employee_portal/session_status", {
+            token: this.props.token,
+            employee_id: this.portalEmployeeId,
+            action,
+        });
+        if (status?.ok) {
+            this.portalState.authenticated = true;
+        } else if (status?.code === "pin_required") {
+            this.portalState.authenticated = false;
+        }
+        return status;
+    },
+
+    async portalChooseAction(code) {
+        // El PIN se valida una vez por empleado, pero el servidor decide en
+        // cada cambio de tarjeta si la sesión sigue vigente y hay permisos.
+        if (this.portalState.loading ||
+            !this.portalState.cards.some((card) => card.code === code)) return;
         this.portalState.action = code;
         this.portalState.pin = "";
         this.portalState.error = "";
-        this.switchDisplay("portal_pin");
+        this.portalState.menuError = "";
+        this.portalState.loading = true;
+        try {
+            const status = await this.portalRefreshSession(code);
+            if (status?.ok) {
+                const launched = await this.portalLaunchAction(code);
+                if (!launched) {
+                    this.portalState.menuError = "Esta función todavía no está disponible.";
+                }
+            } else if (status?.code === "forbidden") {
+                this.portalState.menuError = status.message || "No tienes acceso a esta función.";
+            } else {
+                this.switchDisplay("portal_pin");
+            }
+        } catch (_error) {
+            this.portalState.menuError = "No hay conexión. Inténtalo de nuevo.";
+        } finally {
+            this.portalState.loading = false;
+        }
+    },
+
+    async portalLogout() {
+        if (this.portalState.loading) return;
+        this.portalState.loading = true;
+        this.portalState.menuError = "";
+        try {
+            const result = await rpc("/hr_employee_portal/logout", {});
+            if (!result?.ok) throw new Error("logout failed");
+            this.portalState.authenticated = false;
+            this.portalState.pin = "";
+            this.portalState.action = "";
+        } catch (_error) {
+            this.portalState.menuError = "No se pudo cerrar la sesión. Inténtalo de nuevo.";
+        } finally {
+            this.portalState.loading = false;
+        }
     },
 
     async portalLaunchAction(code) {
@@ -131,6 +188,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 return;
             }
             this.portalState.pin = "";
+            this.portalState.authenticated = true;
             const launched = await this.portalLaunchAction(this.portalState.action);
             if (!launched) {
                 this.portalState.error = "Esta función todavía no está disponible.";

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="portal_action_inventory" model="hr.employee.portal.action">
+            <field name="code">inventory</field>
+            <field name="name">Inventario</field>
+            <field name="description">Añadir existencias</field>
+            <field name="icon">fa-cubes</field>
+            <field name="sequence">30</field>
+        </record>
+    </data>
+</odoo>

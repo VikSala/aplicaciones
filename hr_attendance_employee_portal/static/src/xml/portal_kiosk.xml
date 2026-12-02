@@ -24,13 +24,20 @@
                             <span class="o_ep_action_detail">Entrada o salida</span>
                         </button>
                         <t t-foreach="portalState.cards" t-as="card" t-key="card.code">
-                            <button class="o_ep_action" t-on-click="() => portalChooseAction(card.code)" type="button">
+                            <button class="o_ep_action" t-on-click="() => this.portalChooseAction(card.code)" type="button">
                                 <i t-att-class="'fa ' + card.icon + ' o_ep_action_icon'" aria-hidden="true"/>
                                 <span class="o_ep_action_name"><t t-esc="card.name"/></span>
                                 <span class="o_ep_action_detail"><t t-esc="card.description"/></span>
                             </button>
                         </t>
                     </div>
+                    <p t-if="portalState.menuError" class="o_ep_error" role="alert">
+                        <t t-esc="portalState.menuError"/>
+                    </p>
+                    <button t-if="portalState.authenticated" class="o_ep_text_button" type="button"
+                            t-on-click="portalLogout" t-att-disabled="portalState.loading">
+                        <i class="fa fa-sign-out me-1"/> Cerrar sesión
+                    </button>
                 </section>
             </t>
             <t t-if="this.state.active_display === 'portal_pin'">

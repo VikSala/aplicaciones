@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_employee_inventory_operation_manager,hr.employee.inventory.operation.manager,model_hr_employee_inventory_operation,stock.group_stock_manager,1,0,0,0
+access_employee_inventory_line_manager,hr.employee.inventory.operation.line.manager,model_hr_employee_inventory_operation_line,stock.group_stock_manager,1,0,0,0

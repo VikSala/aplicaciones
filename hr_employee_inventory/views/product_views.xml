@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Inventario > Productos (plantillas con un SKU). -->
+    <record id="view_product_template_portal_inventory_locations" model="ir.ui.view">
+        <field name="name">product.template.portal.inventory.locations</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='inventory']" position="inside">
+                <group name="portal_inventory_locations" string="UBICACIONES DE ALMACÉN" groups="stock.group_stock_manager"
+                       invisible="is_product_variant">
+                    <field name="product_variant_count" invisible="1"/>
+                    <field name="portal_inventory_location_ids" widget="many2many_tags"
+                           domain="[('usage','=','internal')]" invisible="product_variant_count != 1"
+                           options="{'no_create': True, 'no_open': True}"/>
+                    <div class="text-muted" invisible="product_variant_count == 1">
+                        Este producto tiene varias variantes. Configura las ubicaciones de cada SKU en su ficha de variante.
+                    </div>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <!-- Inventario > Productos > Variantes (configuración específica por SKU). -->
+    <record id="view_product_variant_portal_inventory_locations" model="ir.ui.view">
+        <field name="name">product.product.portal.inventory.locations</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_normal_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='inventory']" position="inside">
+                <group name="portal_inventory_variant_locations" string="UBICACIONES DE ALMACÉN" groups="stock.group_stock_manager">
+                    <field name="portal_inventory_location_ids" widget="many2many_tags"
+                           domain="[('usage','=','internal')]"
+                           options="{'no_create': True, 'no_open': True}"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>
