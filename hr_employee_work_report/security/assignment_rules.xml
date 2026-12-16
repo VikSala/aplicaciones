@@ -1,0 +1,7 @@
+<odoo>
+    <record id="rule_work_report_assignment_company" model="ir.rule">
+        <field name="name">Planificación de partes por compañía</field>
+        <field name="model_id" ref="model_employee_work_report_assignment"/>
+        <field name="domain_force">[('employee_id.company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

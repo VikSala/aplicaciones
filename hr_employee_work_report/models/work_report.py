@@ -57,11 +57,14 @@ def closure_retry_delay(attempt_number):
 
 
 def valid_work_hours(work1_start, work1_end, work2_enabled=False,
-                     work2_start=False, work2_end=False):
-    """Devuelve las horas efectivas, o ValidationError para intervalos no válidos.
+                     work2_start=False, work2_end=False, *,
+                     travel1_enabled=False, travel1_depart=False, travel1_arrive=False,
+                     travel2_enabled=False, travel2_depart=False, travel2_arrive=False):
+    """Horas imputables: unión de trabajo y desplazamientos activos del mismo día.
 
-    Todos los empleados del parte colectivo comparten estos intervalos.
-    No cuentan desplazamientos ni horas del quiosco de asistencias.
+    Los intervalos de trabajo no pueden solaparse entre sí; los viajes sí
+    pueden coincidir con otros intervalos, sin duplicar minutos.
+    No se incluyen fichajes ni pausas sin actividad registrada.
     """
     def to_minutes(value):
         if not value or not isinstance(value, str) or not HHMM.fullmatch(value):
@@ -79,7 +82,29 @@ def valid_work_hours(work1_start, work1_end, work2_enabled=False,
         (start1, end1), (start2, end2) = intervals
         if max(start1, start2) < min(end1, end2):
             raise ValidationError(_("Los dos intervalos de trabajo no pueden solaparse."))
-    return sum(last - first for first, last in intervals) / 60.0
+    for enabled, depart, arrive in (
+        (travel1_enabled, travel1_depart, travel1_arrive),
+        (travel2_enabled, travel2_depart, travel2_arrive),
+    ):
+        if enabled:
+            intervals.append(valid_travel_interval(depart, arrive))
+    merged = []
+    for first, last in sorted(intervals):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+        else:
+            merged.append((first, last))
+    return sum(last - first for first, last in merged) / 60.0
+
+
+def valid_travel_interval(depart, arrive):
+    """Valida un desplazamiento completo y devuelve minutos desde medianoche."""
+    if not all(isinstance(value, str) and HHMM.fullmatch(value) for value in (depart, arrive)):
+        raise ValidationError(_("Completa las horas de salida y llegada del desplazamiento (HH:MM)."))
+    first, last = (60 * int(value[:2]) + int(value[3:]) for value in (depart, arrive))
+    if last <= first:
+        raise ValidationError(_("La llegada del desplazamiento debe ser posterior a la salida, en el mismo día."))
+    return first, last
 
 
 @lru_cache(maxsize=1)
@@ -87,6 +112,16 @@ def _optima_report_logo_data_uri():
     """Logo del portal incrustado en el documento, sin consultas HTTP a Odoo."""
     filename = Path(__file__).resolve().parent.parent / "static" / "src" / "img" / "optima_logo_report.png"
     return "data:image/png;base64," + base64.b64encode(filename.read_bytes()).decode("ascii")
+
+
+REPORT_CONTENT_FIELDS = (
+    "vehicle_id", "vehicle_name", "work_finished", "travel1_enabled", "travel1_depart", "travel1_arrive",
+    "travel1_from", "travel1_to", "travel2_enabled", "travel2_depart", "travel2_arrive",
+    "travel2_from", "travel2_to", "work1_start", "work1_end", "work2_enabled", "work2_start",
+    "work2_end", "work_line_ids", "material_ids", "delivery_ids", "signature_ids", "media_ids",
+    "reviewed_by_id", "review_date", "customer_signer", "customer_signature", "observations",
+    "draft_partida", "draft_description",
+)
 
 
 class EmployeeWorkReport(models.Model):
@@ -120,6 +155,11 @@ class EmployeeWorkReport(models.Model):
         [("draft", "Borrador"), ("closed", "Cerrado")],
         string="Estado", required=True, default="draft", copy=False, index=True,
     )
+    assignment_managed = fields.Boolean(default=False, copy=False, index=True)
+    has_user_changes = fields.Boolean(default=False, copy=False, readonly=True)
+    questionnaire_completed = fields.Boolean(string="Cuestionario inicial completado", default=False, copy=False, readonly=True)
+    reset_version = fields.Integer(default=0, copy=False, readonly=True)
+    revision = fields.Integer(default=0, copy=False, readonly=True)
     portal_created = fields.Boolean(string="Creado desde portal", default=False, copy=False)
     deadline_at = fields.Datetime(
         string="Límite de edición (UTC)", readonly=True, copy=False, index=True,
@@ -146,7 +186,8 @@ class EmployeeWorkReport(models.Model):
     # imputadas manualmente. Una acción de responsable permite habilitarlos.
     integration_enabled = fields.Boolean(string="Integrar automáticamente", default=False, copy=False)
     integration_status = fields.Selection(
-        [("pending", "Pendiente"), ("success", "Completado"), ("error", "Error")],
+        [("pending", "Pendiente"), ("success", "Completado"), ("error", "Error"),
+         ("incomplete", "Sin horarios válidos")],
         string="Integración", default="pending", required=True, readonly=True,
         copy=False, index=True,
     )
@@ -161,7 +202,10 @@ class EmployeeWorkReport(models.Model):
                                     readonly=True)
 
     # Sección Datos generales. La fecha y cliente vienen del PV / servidor.
-    vehicle_name = fields.Char(string="Vehículo")
+    vehicle_id = fields.Many2one("fleet.vehicle", string="Vehículo de flota", ondelete="set null", index=True)
+    vehicle_name = fields.Char(string="Vehículo (identificación histórica)")
+    vehicle_company_id = fields.Many2one("res.company", related="order_id.company_id")
+    vehicle_registered_state_id = fields.Integer(compute="_compute_vehicle_registered_state")
     work_finished = fields.Selection(
         [("yes", "Sí"), ("no", "No")], string="Trabajo finalizado",
     )
@@ -213,7 +257,89 @@ class EmployeeWorkReport(models.Model):
         return valid_work_hours(
             self.work1_start, self.work1_end, self.work2_enabled,
             self.work2_start, self.work2_end,
+            travel1_enabled=self.travel1_enabled,
+            travel1_depart=self.travel1_depart, travel1_arrive=self.travel1_arrive,
+            travel2_enabled=self.travel2_enabled,
+            travel2_depart=self.travel2_depart, travel2_arrive=self.travel2_arrive,
         )
+
+    def _compute_vehicle_registered_state(self):
+        registered = self.env.ref("fleet.fleet_vehicle_state_registered", raise_if_not_found=False)
+        for report in self:
+            report.vehicle_registered_state_id = registered.id if registered else 0
+
+    @api.model
+    def _registered_vehicle_domain(self, company):
+        registered = self.env.ref("fleet.fleet_vehicle_state_registered", raise_if_not_found=False)
+        if not registered or not company:
+            return [("id", "=", False)]
+        return [("active", "=", True), ("state_id", "=", registered.id),
+                ("company_id", "in", [False, company.id])]
+
+    @api.model
+    def _fleet_vehicle_label(self, vehicle):
+        return "%s — %s" % (vehicle.license_plate or _("Sin matrícula"), vehicle.model_id.display_name)
+
+    @api.model
+    def _fleet_vehicle_values(self, vehicle_id, company):
+        if not vehicle_id:
+            return {"vehicle_id": False, "vehicle_name": False}
+        if type(vehicle_id) is not int or not 0 < vehicle_id <= 2147483647:
+            raise ValidationError(_("El vehículo seleccionado no es válido."))
+        vehicle = self.env["fleet.vehicle"].sudo().search(
+            self._registered_vehicle_domain(company) + [("id", "=", vehicle_id)], limit=1)
+        if not vehicle:
+            raise ValidationError(_("El vehículo no está registrado, activo o disponible en la compañía del parte."))
+        return {"vehicle_id": vehicle.id, "vehicle_name": self._fleet_vehicle_label(vehicle)}
+
+    def _portal_vehicle_value(self):
+        self.ensure_one()
+        # Un valor histórico sin vínculo nunca se transforma por coincidencia de texto.
+        return str(self.vehicle_id.id) if self.vehicle_id else ("legacy" if self.vehicle_name else "")
+
+    def _portal_vehicle_options(self):
+        self.ensure_one()
+        vehicles = self.env["fleet.vehicle"].sudo().search(
+            self._registered_vehicle_domain(self.order_id.company_id), order="license_plate, id")
+        options = [{"id": str(v.id), "name": self._fleet_vehicle_label(v)} for v in vehicles]
+        current = self._portal_vehicle_value()
+        if current and not any(option["id"] == current for option in options):
+            # Permitir ver/conservar el valor previo aunque el vehículo se archive,
+            # cambie de estado o proceda de una versión anterior. No es una nueva alta.
+            options.insert(0, {"id": current, "name": "%s (%s)" % (
+                self.vehicle_name or _("Vehículo anterior"), _("selección anterior")), "historical": True})
+        return options
+
+    def _lock_for_edit(self):
+        self.ensure_one()
+        self.env.cr.execute("SELECT id FROM employee_work_report WHERE id = %s FOR UPDATE", (self.id,))
+        exists = bool(self.env.cr.fetchone())
+        self.invalidate_recordset()
+        return exists
+
+    def _touch_content(self):
+        for report in self:
+            report.write({"has_user_changes": True, "revision": report.revision + 1})
+
+    def _has_content(self):
+        self.ensure_one()
+        return bool(self.has_user_changes or any(self[key] for key in REPORT_CONTENT_FIELDS))
+
+    def _complete_questionnaire(self):
+        """El asistente pertenece al parte compartido, no al dispositivo."""
+        self.ensure_one()
+        if not self.questionnaire_completed:
+            self._hours_from_intervals()
+            self.write({"questionnaire_completed": True, "revision": self.revision + 1})
+
+    def _reset_content(self):
+        self.ensure_one()
+        self.media_ids.unlink()
+        self.write({**{key: [(5, 0, 0)] if self._fields[key].type == "one2many" else False
+                       for key in REPORT_CONTENT_FIELDS if key != "media_ids"},
+                    "questionnaire_completed": False,
+                    "reset_version": self.reset_version + 1,
+                    "revision": self.revision + 1, "has_user_changes": True})
 
     def _ensure_timesheets(self):
         """Una línea por participante; idempotente incluso ante reintentos."""
@@ -304,12 +430,16 @@ class EmployeeWorkReport(models.Model):
                 with self.env.cr.savepoint():
                     # No cerrar como correcto un parte antiguo incompleto: sin
                     # intervalos nunca se podrían generar sus líneas de horas.
-                    report._hours_from_intervals()
+                    incomplete = False
+                    try:
+                        report._hours_from_intervals()
+                    except ValidationError as exc:
+                        incomplete = str(exc)
                     report.write({
                         "state": "closed", "closed_at": fields.Datetime.now(),
-                        "close_status": "success", "close_attempts": attempts,
+                        "close_status": "error" if incomplete else "success", "close_attempts": attempts,
                         "last_close_attempt_at": fields.Datetime.now(),
-                        "close_next_retry_at": False, "close_error": False,
+                        "close_next_retry_at": False, "close_error": incomplete or False,
                         "integration_enabled": True,
                     })
                 closed += 1
@@ -334,7 +464,7 @@ class EmployeeWorkReport(models.Model):
         self.env.cr.execute("""
             SELECT id FROM employee_work_report
              WHERE state = 'closed' AND integration_enabled = true
-               AND integration_status != 'success'
+               AND integration_status IN ('pending', 'error')
                AND (integration_next_retry_at IS NULL OR integration_next_retry_at <= %s)
              ORDER BY work_date, id FOR UPDATE SKIP LOCKED LIMIT %s
         """, (now, 20))
@@ -343,6 +473,7 @@ class EmployeeWorkReport(models.Model):
         for report in self.sudo().browse(integration_ids).exists():
             attempts = report.integration_attempts + 1
             problems = []
+            incomplete_hours = False
             # La generación documental y la imputación de horas se procesan
             # por separado: un fallo en horas no elimina el PDF archivado.
             try:
@@ -353,7 +484,13 @@ class EmployeeWorkReport(models.Model):
                 _logger.exception("Fallo en PDF del parte %s", report.id)
             try:
                 with self.env.cr.savepoint():
-                    report._ensure_timesheets()
+                    try:
+                        report._hours_from_intervals()
+                    except ValidationError as exc:
+                        # Parte cerrado incompleto: archivar PDF/multimedia sin inventar horas.
+                        incomplete_hours = str(exc)
+                    else:
+                        report._ensure_timesheets()
             except Exception as exc:
                 problems.append("Horas: %s: %s" % (type(exc).__name__, str(exc)[:260]))
                 _logger.exception("Fallo en horas del parte %s", report.id)
@@ -371,9 +508,9 @@ class EmployeeWorkReport(models.Model):
                     else:
                         integrated += 1
                         report.write({
-                            "integration_status": "success", "integration_attempts": attempts,
+                            "integration_status": "incomplete" if incomplete_hours else "success", "integration_attempts": attempts,
                             "integration_last_attempt_at": fields.Datetime.now(),
-                            "integration_next_retry_at": False, "integration_error": False,
+                            "integration_next_retry_at": False, "integration_error": incomplete_hours or False,
                             "integrated_at": fields.Datetime.now(),
                         })
             except Exception:
@@ -457,21 +594,35 @@ class EmployeeWorkReport(models.Model):
 
     @api.constrains("work1_start", "work1_end", "work2_enabled", "work2_start", "work2_end")
     def _check_valid_work_hours(self):
-        # Borradores anteriores podrían no tener horas: se validarán al editar
-        # o intentar cerrarlos; no se ejecuta una migración destructiva.
         for report in self:
-            if report.portal_created:
-                report._hours_from_intervals()
+            intervals = [(report.work1_start, report.work1_end)]
+            if report.work2_enabled:
+                intervals.append((report.work2_start, report.work2_end))
+            for first, last in intervals:
+                if first and last:
+                    valid_work_hours(first, last)
+            if len(intervals) == 2 and all(all(pair) for pair in intervals):
+                valid_work_hours(report.work1_start, report.work1_end, report.work2_enabled,
+                                 report.work2_start, report.work2_end)
+
+    @api.constrains("travel1_enabled", "travel1_depart", "travel1_arrive",
+                    "travel2_enabled", "travel2_depart", "travel2_arrive")
+    def _check_valid_travel_hours(self):
+        for report in self:
+            for enabled, depart, arrive in (
+                (report.travel1_enabled, report.travel1_depart, report.travel1_arrive),
+                (report.travel2_enabled, report.travel2_depart, report.travel2_arrive),
+            ):
+                # El autoguardado permite tramos todavía incompletos.
+                if enabled and depart and arrive:
+                    valid_travel_interval(depart, arrive)
 
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
-            if vals.get("portal_created"):
-                valid_work_hours(
-                    vals.get("work1_start"), vals.get("work1_end"),
-                    vals.get("work2_enabled", False),
-                    vals.get("work2_start"), vals.get("work2_end"),
-                )
+            if "vehicle_id" in vals:
+                order = self.env["sale.order"].browse(vals.get("order_id") or self.env.context.get("default_order_id"))
+                vals.update(self._fleet_vehicle_values(vals["vehicle_id"], order.company_id))
             if "deadline_at" not in vals:
                 vals["deadline_at"] = close_deadline_utc(
                     vals.get("work_date") or current_work_date(), configured_close_time(self.env)
@@ -523,10 +674,26 @@ class EmployeeWorkReport(models.Model):
         return result
 
     def write(self, vals):
+        if "vehicle_id" in vals:
+            if len(self) != 1:
+                for report in self.sorted("id"):
+                    report.write(vals)
+                return True
+            company = (self.env["sale.order"].browse(vals["order_id"]).company_id
+                       if "order_id" in vals else self.order_id.company_id)
+            vals = {**vals, **self._fleet_vehicle_values(vals["vehicle_id"], company)}
+        content_changed = bool(set(vals).intersection(REPORT_CONTENT_FIELDS))
+        if content_changed and "has_user_changes" not in vals:
+            vals = dict(vals, has_user_changes=True)
         if "work_date" in vals and "deadline_at" not in vals:
             vals = dict(vals, deadline_at=close_deadline_utc(
                 vals["work_date"], configured_close_time(self.env)
             ))
+        if content_changed and "revision" not in vals:
+            for report in self.sorted('id'):
+                report._lock_for_edit()
+                super(EmployeeWorkReport, report).write(dict(vals, revision=report.revision + 1))
+            return True
         return super().write(vals)
 
 
@@ -559,14 +726,6 @@ class EmployeeWorkReportMaterial(models.Model):
 
     # No aplicar NOT NULL SQL sobre registros de fases anteriores que podrían
     # carecer de SKU: se obliga para todas las altas y cambios de SKU nuevos.
-    @api.constrains("work1_start", "work1_end", "work2_enabled", "work2_start", "work2_end")
-    def _check_valid_work_hours(self):
-        # Borradores anteriores podrían no tener horas: se validarán al editar
-        # o intentar cerrarlos; no se ejecuta una migración destructiva.
-        for report in self:
-            if report.portal_created:
-                report._hours_from_intervals()
-
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:

@@ -81,7 +81,12 @@
                         <page string="Datos y horarios">
                             <group>
                                 <group>
-                                    <field name="vehicle_name"/>
+                                    <field name="vehicle_company_id" invisible="1"/>
+                                    <field name="vehicle_registered_state_id" invisible="1"/>
+                                    <field name="vehicle_id" groups="fleet.fleet_group_user"
+                                           domain="[('active', '=', True), ('state_id', '=', vehicle_registered_state_id), ('company_id', 'in', [False, vehicle_company_id])]"
+                                           options="{'no_create': True, 'no_create_edit': True}" readonly="state == 'closed'"/>
+                                    <field name="vehicle_name" readonly="1"/>
                                     <field name="work_finished"/>
                                     <field name="travel1_enabled"/>
                                     <field name="travel2_enabled"/>

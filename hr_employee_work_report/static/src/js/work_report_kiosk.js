@@ -7,7 +7,7 @@ import attendanceApp from "@hr_attendance/public_kiosk/public_kiosk_app";
 
 // Campos persistidos en servidor (se guardan en bloque, no en localStorage).
 const EMPTY_FORM = {
-    vehicle_name: "", work_finished: "",
+    vehicle_id: "", work_finished: "",
     travel1_enabled: false, travel1_depart: "", travel1_arrive: "",
     travel1_from: "", travel1_to: "",
     travel2_enabled: false, travel2_depart: "", travel2_arrive: "",
@@ -28,16 +28,12 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     setup() {
         super.setup(...arguments);
         this.workReport = useState({
-            loading: false, error: "", reports: [],
-            query: "", orders: [], step: "pv",
-            selectedOrderId: 0, selectedOrderName: "", selectedCustomer: "",
-            tasks: [], taskId: 0, type: "individual", draftId: 0,
+            loading: false, error: "", reports: [], conflict: false,
+            draftId: 0, step: "work_1",
             report: null, form: { ...EMPTY_FORM }, workLines: [],
             newPartida: "", newDescription: "", saveStatus: "",
             expanded: "", confirmDelete: false,
-            editQuery: "", editOrders: [], editTasks: [], editOrderId: 0,
-            editOrderName: "", editCustomer: "", editTaskId: 0,
-            editType: "individual", participants: [], employeeQuery: "", employeeResults: [],
+            participants: [],
             materialLines: [], deliveryLines: [], newMaterial: { ...EMPTY_MATERIAL },
             newDelivery: { ...EMPTY_DELIVERY }, materialEnabled: false, deliveryEnabled: false,
             customerSigner: "", signatureBusy: false,
@@ -73,9 +69,12 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             window.visualViewport?.addEventListener("resize", this._reportResizeHandler);
             window.visualViewport?.addEventListener("scroll", this._reportResizeHandler);
             this.reportFitMobileViewport();
+            this._reportSyncTimer = setInterval(() => void this.reportPoll(), 2000);
         });
         onPatched(() => this.reportFitMobileViewport());
         onWillUnmount(() => {
+            clearInterval(this._reportSyncTimer);
+            this.reportResetSaveState();
             this._reportShareBlob = null;
             this._reportShareFile = null;
             window.removeEventListener("resize", this._reportResizeHandler);
@@ -106,19 +105,29 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     async reportRequest(route, params = {}) {
-        const response = await rpc(`/hr_employee_portal/work_report/${route}`, params);
+        if (params.report_id && !["get", "sync", "media/token"].includes(route)) {
+            params = { ...params, reset_version: this._reportResetVersion };
+        }
+        const mutation = params.report_id && !["get", "sync", "media/token"].includes(route);
+        if (mutation) this._reportMutationCounter = (this._reportMutationCounter || 0) + 1;
+        let response;
+        try { response = await rpc(`/hr_employee_portal/work_report/${route}`, params); }
+        finally { if (mutation) this._reportMutationCounter++; }
         if (!response || !response.ok) {
             if (response?.code === "unauthorized") {
                 this.portalState.error = response.message;
                 this.switchDisplay("portal_pin");
             }
-            throw new Error(response?.message || "No se pudo completar la operación.");
+            const error = new Error(response?.message || "No se pudo completar la operación.");
+            error.code = response?.code;
+            throw error;
         }
         return response;
     },
 
     reportError(error) {
         this.workReport.error = error?.message || "Error de conexión. Inténtalo de nuevo.";
+        if (error?.code === "conflict") this.workReport.conflict = true;
     },
 
     reportResetSaveState() {
@@ -148,8 +157,16 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.reportResetShare();
         this.reportResetSaveState();
         this.workReport.report = report;
+        this._reportSyncRevision = report.revision;
+        this._reportResetVersion = report.reset_version;
+        this._reportSignatureBaseline = report.customer_signature || "";
+        this._reportOperatorBaseline = (report.operator_signatures || []).find(r => r.employee_id === this.portalEmployeeId)?.image || "";
+        this._reportRowBaseline = new Map();
+        for (const [kind, rows] of [["line", report.work_lines], ["material", report.materials], ["delivery", report.deliveries]]) {
+            for (const row of rows || []) this._reportRowBaseline.set(`${kind}:${row.id}`, { ...row });
+        }
+        this.workReport.conflict = false;
         this.workReport.draftId = report.id;
-        this.workReport.type = report.report_type;
         this.workReport.form = { ...EMPTY_FORM, ...(report.form || {}) };
         this._reportFormSavedSnapshot = { ...this.workReport.form };
         this.workReport.participants = (report.participants || []).map((item) => ({ ...item }));
@@ -159,8 +176,6 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.workReport.deliveryEnabled = this.workReport.deliveryLines.length > 0;
         this.workReport.newMaterial = { ...EMPTY_MATERIAL };
         this.workReport.newDelivery = { ...EMPTY_DELIVERY };
-        this.workReport.employeeQuery = "";
-        this.workReport.employeeResults = [];
         this.workReport.customerSigner = report.customer_signer || "";
         this.workReport.media = (report.media || []).map((item) => ({ ...item }));
         this.workReport.workLines = (report.work_lines || []).map((line) => ({ ...line }));
@@ -176,14 +191,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
 
     reportAutosave() {
         this.reportResetShare();
-        if (!this.reportActiveId()) return;
-        // Deja completar ambos extremos del segundo tramo antes de guardar.
-        if (this.workReport.form.work2_enabled &&
-            (!HHMM.test(this.workReport.form.work2_start || "") ||
-             !HHMM.test(this.workReport.form.work2_end || ""))) {
-            this.workReport.saveStatus = "pending";
-            return;
-        }
+        if (!this.reportActiveId() || this.workReport.confirmDelete) return;
         this._reportFormGeneration++;
         this.workReport.saveStatus = "pending";
         if (this._reportFormTimer) clearTimeout(this._reportFormTimer);
@@ -194,6 +202,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
 
     reportSetFlag(field, value) {
         const form = this.workReport.form;
+        if (form[field] === Boolean(value)) return;
         form[field] = Boolean(value);
         if (field === "travel1_enabled" && !value) {
             form.travel1_depart = ""; form.travel1_arrive = "";
@@ -209,7 +218,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         if (field === "work2_enabled" && !value) {
             form.work2_start = ""; form.work2_end = "";
         }
-        if (field === "work2_enabled" && value) return;
+        if (field === "work2_enabled" && value && this.state.active_display !== "reports_wizard") return;
+        this.reportAutosave();
+    },
+
+    reportSetVehicle(value) {
+        if (value === this.workReport.form.vehicle_id) return;
+        this.workReport.form.vehicle_id = value;
         this.reportAutosave();
     },
 
@@ -252,10 +267,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 if (Object.keys(snapshot).length) {
                     this.workReport.saveStatus = "saving";
                     const result = await this.reportRequest("details/update", {
-                        report_id: this.reportActiveId(), details: snapshot,
+                        report_id: this.reportActiveId(), details: snapshot, expected: { ...this._reportFormSavedSnapshot },
                     });
                     this.workReport.report = result.report;
-                    Object.assign(this._reportFormSavedSnapshot, snapshot);
+                    for (const key of Object.keys(snapshot)) {
+                        this._reportFormSavedSnapshot[key] = result.report.form[key];
+                        if (this.workReport.form[key] === snapshot[key]) this.workReport.form[key] = result.report.form[key];
+                    }
                 }
                 this._reportFormSavedGeneration = generation;
             }
@@ -303,10 +321,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             while ((this._reportLineSavedVersions.get(line.id) || 0) < (this._reportLineVersions.get(line.id) || 0)) {
                 const version = this._reportLineVersions.get(line.id);
                 const { partida, description } = line;
-                await this.reportRequest("line/update", {
+                const response = await this.reportRequest("line/update", {
                     report_id: this.reportActiveId(), line_id: line.id,
-                    partida, description,
+                    partida, description, expected: this._reportRowBaseline.get(`line:${line.id}`),
                 });
+                this._reportRowBaseline.set(`line:${line.id}`, { ...response.line });
+                if (line.partida === partida) line.partida = response.line.partida;
+                if (line.description === description) line.description = response.line.description;
                 this._reportLineSavedVersions.set(line.id, version);
             }
         })();
@@ -344,6 +365,9 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         try {
             const response = await this.reportRequest("list");
             this.workReport.reports = response.reports;
+            this.workReport.report = null;
+            this.workReport.draftId = 0;
+            this.reportResetSaveState();
             this.switchDisplay("reports_home");
         } catch (error) {
             this.reportError(error);
@@ -354,7 +378,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     kioskReturn() {
-        if (["reports_create", "reports_edit"].includes(this.state.active_display)) {
+        if (["reports_edit", "reports_wizard"].includes(this.state.active_display)) {
             void this.reportBackToList();
             return;
         }
@@ -368,71 +392,13 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         await this.portalOpenReports();
     },
 
-    reportStartCreate() {
-        this.reportResetShare();
-        this.reportResetSaveState();
-        Object.assign(this.workReport, {
-            error: "", query: "", orders: [], step: "pv", selectedOrderId: 0,
-            selectedOrderName: "", selectedCustomer: "", taskId: 0, tasks: [],
-            type: "individual", draftId: 0, report: null,
-            form: { ...EMPTY_FORM }, workLines: [], newPartida: "", newDescription: "",
-            materialLines: [], deliveryLines: [], participants: [], newMaterial: { ...EMPTY_MATERIAL },
-            newDelivery: { ...EMPTY_DELIVERY }, materialEnabled: false, deliveryEnabled: false,
-            customerSigner: "", employeeQuery: "", employeeResults: [],
-            media: [], mediaUploading: false, mediaProgress: 0, mediaFileName: "",
-        });
-        this.switchDisplay("reports_create");
-    },
-
-    async reportSearchOrders(isEdit = false) {
-        const query = isEdit ? this.workReport.editQuery : this.workReport.query;
-        if (!query || query.trim().length < 2) {
-            this.workReport.error = "Escribe al menos dos caracteres del PV.";
-            return;
-        }
-        this.workReport.loading = true;
-        this.workReport.error = "";
-        try {
-            const result = await this.reportRequest("orders", { query });
-            if (isEdit) this.workReport.editOrders = result.orders;
-            else this.workReport.orders = result.orders;
-        } catch (error) {
-            this.reportError(error);
-        } finally {
-            this.workReport.loading = false;
-        }
-    },
-
-    reportChooseOrder(order, isEdit = false) {
-        this.workReport.error = "";
-        if (isEdit) {
-            this.workReport.editOrderId = order.id;
-            this.workReport.editOrderName = order.name;
-            this.workReport.editCustomer = order.customer;
-            this.workReport.editTaskId = order.tasks.length === 1 ? order.tasks[0].id : 0;
-            this.workReport.editTasks = order.tasks;
-            this.workReport.editOrders = [];
-            this.workReport.editQuery = "";
-        } else {
-            this.workReport.selectedOrderId = order.id;
-            this.workReport.selectedOrderName = order.name;
-            this.workReport.selectedCustomer = order.customer;
-            this.workReport.tasks = order.tasks;
-            this.workReport.taskId = order.tasks.length === 1 ? order.tasks[0].id : 0;
-            this.workReport.orders = [];
-        }
-    },
-
     reportWizardSteps() {
         const f = this.workReport.form;
-        return ["pv", ...(this.workReport.tasks.length > 1 ? ["task"] : []), "type",
-            "work_1", "work2_choice", ...(f.work2_enabled ? ["work_2"] : []),
-            ...(this.workReport.type === "collective" ? ["participants"] : []),
+        return ["work_1", "work2_choice", ...(f.work2_enabled ? ["work_2"] : []),
             "vehicle", "finished", "travel_choice",
             ...(f.travel1_enabled ? ["travel_1", "travel2_choice"] : []),
             ...(f.travel1_enabled && f.travel2_enabled ? ["travel_2"] : []),
-            "work_lines", "materials_choice",
-            ...(this.workReport.materialEnabled ? ["materials"] : []),
+            "work_lines", "materials_choice", ...(this.workReport.materialEnabled ? ["materials"] : []),
             "deliveries_choice", ...(this.workReport.deliveryEnabled ? ["deliveries"] : []),
             "observations", "signatures", "media", "finish"];
     },
@@ -442,8 +408,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     },
 
     reportWizardPercent() {
-        const steps = this.reportWizardSteps();
-        return `${Math.round((this.reportWizardIndex() / steps.length) * 100)}%`;
+        return `${Math.round(100 * this.reportWizardIndex() / this.reportWizardSteps().length)}%`;
     },
 
     reportRequireWorkHours(includeSecond = false) {
@@ -472,99 +437,46 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         return true;
     },
 
-    async reportEnsureDraft() {
-        const payload = {
-            order_id: this.workReport.selectedOrderId,
-            task_id: this.workReport.taskId,
-            report_type: this.workReport.type,
-            ...(!this.workReport.draftId ? {
-                work1_start: this.workReport.form.work1_start,
-                work1_end: this.workReport.form.work1_end,
-            } : {}),
-        };
-        const result = this.workReport.draftId
-            ? await this.reportRequest("update", { report_id: this.workReport.draftId, ...payload })
-            : await this.reportRequest("create", payload);
-        if (!this.workReport.draftId) this.reportLoadData(result.report);
-        else this.workReport.report = result.report;
-        this.workReport.participants = (result.report.participants || []).map((item) => ({ ...item }));
-        return true;
+    reportWizardValidateStep() {
+        const step = this.workReport.step;
+        if (step === "work_1" && !this.reportRequireWorkHours()) return false;
+        if (step === "work_2" && !this.reportRequireWorkHours(true)) return false;
+        if (step === "travel_1" || step === "travel_2") {
+            const prefix = step === "travel_1" ? "travel1" : "travel2";
+            const f = this.workReport.form;
+            if (!HHMM.test(f[`${prefix}_depart`] || "") || !HHMM.test(f[`${prefix}_arrive`] || "") ||
+                f[`${prefix}_arrive`] <= f[`${prefix}_depart`]) {
+                this.workReport.error = "Completa la salida y llegada del desplazamiento; la llegada debe ser posterior a la salida.";
+                return false;
+            }
+        }
+        if (step === "materials" && this.reportHasUnadded("material")) {
+            this.workReport.error = "Pulsa «Añadir material» antes de continuar.";
+            return false;
+        }
+        if (step === "deliveries" && this.reportHasUnadded("delivery")) {
+            this.workReport.error = "Pulsa «Añadir albarán» antes de continuar.";
+            return false;
+        }
+        if (step === "work_lines" && (this.workReport.newPartida.trim() || this.workReport.newDescription.trim())) {
+            this.workReport.error = "Pulsa «Añadir trabajo» para guardar la descripción antes de continuar.";
+            return false;
+        }
+        return this.reportValidateTimes();
     },
 
     async reportNext() {
         if (this.workReport.loading || this.workReport.mediaUploading) return;
         this.workReport.error = "";
-        const step = this.workReport.step;
-        if (step === "pv" && !this.workReport.selectedOrderId) {
-            this.workReport.error = "Selecciona un PV de la lista antes de continuar.";
-            return;
-        }
-        if (step === "task" && !this.workReport.taskId) {
-            this.workReport.error = "Selecciona la tarea del trabajo.";
-            return;
-        }
-        if (step === "work_1" && !this.reportRequireWorkHours()) return;
-        if (step === "work_2" && !this.reportRequireWorkHours(true)) return;
-        if (step === "materials" && this.reportHasUnadded("material")) {
-            this.workReport.error = "Pulsa «Añadir material» antes de continuar.";
-            return;
-        }
-        if (step === "deliveries" && this.reportHasUnadded("delivery")) {
-            this.workReport.error = "Pulsa «Añadir albarán» antes de continuar.";
-            return;
-        }
-        if (step === "work_lines" && (this.workReport.newPartida.trim() || this.workReport.newDescription.trim())) {
-            this.workReport.error = "Pulsa «Añadir trabajo» para guardar la descripción antes de continuar.";
-            return;
-        }
-        if (!this.reportValidateTimes()) return;
+        if (!this.reportWizardValidateStep()) return;
         this.workReport.loading = true;
         try {
-            if (step === "pv") {
-                if (this.workReport.tasks.length > 1) {
-                    this.workReport.step = "task";
-                    return;
-                }
-                if (!this.workReport.taskId) throw new Error("Este PV no tiene una tarea válida.");
-                this.workReport.step = "type";
-                return;
-            }
-            if (step === "task") {
-                this.workReport.step = "type";
-                return;
-            }
-            if (step === "type") {
-                this.workReport.step = "work_1";
-                return;
-            }
-            if (step === "work_1") await this.reportEnsureDraft();
-            if (step === "work2_choice" && this.workReport.form.work2_enabled) {
-                this.workReport.step = "work_2";
-                return;
-            }
-            if (this.reportActiveId() && !(await this.reportFlushAll())) return;
+            if (!(await this.reportFlushAll())) return;
             const steps = this.reportWizardSteps();
-            const next = steps[steps.indexOf(step) + 1];
+            const next = steps[steps.indexOf(this.workReport.step) + 1];
             if (next) this.workReport.step = next;
-        } catch (error) {
-            this.reportError(error);
-        } finally {
-            this.workReport.loading = false;
-        }
-    },
-
-    async reportSetType(type) {
-        if (this.workReport.loading || !["individual", "collective"].includes(type)) return;
-        this.workReport.type = type;
-        if (!this.workReport.draftId) return;
-        this.workReport.loading = true;
-        try {
-            await this.reportEnsureDraft();
-        } catch (error) {
-            this.reportError(error);
-        } finally {
-            this.workReport.loading = false;
-        }
+        } catch (error) { this.reportError(error); }
+        finally { this.workReport.loading = false; }
     },
 
     async reportPrevious() {
@@ -572,18 +484,32 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.workReport.error = "";
         const steps = this.reportWizardSteps();
         const i = steps.indexOf(this.workReport.step);
-        if (i <= 0) {
-            await this.reportBackToList();
-            return;
-        }
-        if (this.reportActiveId() && !(await this.reportFlushAll())) return;
-        this.workReport.step = steps[i - 1];
+        if (i <= 0) return this.reportBackToList();
+        this.workReport.loading = true;
+        try {
+            if (await this.reportFlushAll()) this.workReport.step = steps[i - 1];
+        } catch (error) { this.reportError(error); }
+        finally { this.workReport.loading = false; }
     },
 
     async reportFinishWizard() {
         if (this.workReport.loading || this.workReport.mediaUploading || !this.reportActiveId()) return;
-        if (!(await this.reportFlushAll())) return;
-        await this.reportEdit(this.reportActiveId());
+        this.workReport.error = "";
+        if (!this.reportRequireWorkHours(true)) return;
+        this.workReport.loading = true;
+        try {
+            if (!(await this.reportFlushAll())) return;
+            const result = await this.reportRequest("questionnaire/complete", { report_id: this.reportActiveId() });
+            this.reportLoadData(result.report);
+            this.workReport.expanded = "";
+            this.switchDisplay("reports_edit");
+        } catch (error) { this.reportError(error); }
+        finally { this.workReport.loading = false; }
+    },
+
+    reportOpenLoaded() {
+        Object.assign(this.workReport, { step: "work_1", expanded: "", confirmDelete: false });
+        this.switchDisplay(this.workReport.report.questionnaire_completed ? "reports_edit" : "reports_wizard");
     },
 
     async reportEdit(reportId) {
@@ -594,16 +520,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             const response = await this.reportRequest("get", { report_id: reportId });
             const report = response.report;
             this.reportLoadData(report);
-            Object.assign(this.workReport, {
-                editOrderId: report.order_id,
-                editOrderName: report.pv,
-                editCustomer: report.customer,
-                editTasks: response.tasks,
-                editTaskId: report.task_id,
-                editType: report.report_type,
-                editOrders: [], editQuery: "", expanded: "", confirmDelete: false,
-            });
-            this.switchDisplay("reports_edit");
+            this.reportOpenLoaded();
         } catch (error) {
             this.reportError(error);
         } finally {
@@ -625,31 +542,10 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
 
     async reportSaveEdit() {
         if (this.workReport.loading || this.workReport.mediaUploading || !this.workReport.report) return false;
-        this.workReport.error = "";
-        if (!this.workReport.editOrderId || !this.workReport.editTaskId) {
-            this.workReport.error = "Selecciona un PV y una tarea para guardar.";
-            return false;
-        }
         if (!(await this.reportFlushAll())) return false;
-        this.workReport.loading = true;
-        try {
-            const result = await this.reportRequest("update", {
-                report_id: this.workReport.report.id,
-                order_id: this.workReport.editOrderId,
-                task_id: this.workReport.editTaskId,
-                report_type: this.workReport.editType,
-            });
-            this.workReport.report = result.report;
-            this.workReport.participants = (result.report.participants || []).map((row) => ({ ...row }));
-            this.workReport.expanded = "";
-            this.workReport.saveStatus = "saved";
-            return true;
-        } catch (error) {
-            this.reportError(error);
-            return false;
-        } finally {
-            this.workReport.loading = false;
-        }
+        this.workReport.expanded = "";
+        this.workReport.saveStatus = "saved";
+        return true;
     },
 
     async reportAddLine() {
@@ -668,6 +564,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 report_id: this.reportActiveId(), partida, description,
             });
             this.workReport.workLines.push({ ...response.line });
+            this._reportRowBaseline.set(`line:${response.line.id}`, { ...response.line });
             this.workReport.newPartida = "";
             this.workReport.newDescription = "";
             this.reportAutosaveNewLine();
@@ -687,7 +584,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         try {
             if (this._reportLinePromises.has(line.id)) await this._reportLinePromises.get(line.id);
             await this.reportRequest("line/delete", {
-                report_id: this.reportActiveId(), line_id: line.id,
+                report_id: this.reportActiveId(), line_id: line.id, expected: this._reportRowBaseline.get(`line:${line.id}`),
             });
             this.workReport.workLines = this.workReport.workLines.filter((item) => item.id !== line.id);
             this._reportLineVersions.delete(line.id);
@@ -699,12 +596,18 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         }
     },
 
-    reportAskDelete() {
-        if (!this.workReport.loading && this.workReport.report) {
-            this.reportResetShare();
-            this.workReport.error = "";
+    async reportAskDelete() {
+        if (this.workReport.loading || this.workReport.mediaUploading || !this.workReport.report) return;
+        this.workReport.error = "";
+        if (!(await this.reportFlushAll())) return;
+        this.workReport.loading = true;
+        try {
+            const response = await this.reportRequest("get", { report_id: this.reportActiveId() });
+            this._reportResetRevision = response.report.revision;
+            if (response.report.reset_version !== this._reportResetVersion) this.reportLoadData(response.report);
             this.workReport.confirmDelete = true;
-        }
+        } catch (error) { this.reportError(error); }
+        finally { this.workReport.loading = false; }
     },
     reportCancelDelete() {
         this.workReport.confirmDelete = false;
@@ -714,28 +617,146 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.workReport.loading = true;
         this.workReport.error = "";
         try {
-            await this.reportRequest("delete", { report_id: this.workReport.report.id });
-            this.reportResetSaveState();
-            this.workReport.confirmDelete = false;
-            this.workReport.report = null;
-            this.workReport.draftId = 0;
-            await this.portalOpenReports();
-        } catch (error) {
-            this.reportError(error);
-        } finally {
-            this.workReport.loading = false;
+            // No reenvía cambios locales que el usuario desea descartar.
+            if (this._reportSavePromise || this._reportLinePromises.size || this._reportExtraPromises.size) {
+                throw new Error("Hay cambios guardándose. Espera a que termine el guardado y confirma de nuevo.");
+            }
+            const response = await this.reportRequest("reset", {
+                report_id: this.reportActiveId(), revision: this._reportResetRevision,
+            });
+            this.reportLoadData(response.report);
+            this.reportOpenLoaded();
+        } catch (error) { this.reportError(error); }
+        finally { this.workReport.loading = false; }
+    },
+
+    reportMergeRemote(report) {
+        const state = this.workReport;
+        const baseline = this._reportFormSavedSnapshot;
+        for (const [field, value] of Object.entries(report.form || {})) {
+            if (state.form[field] === baseline[field]) {
+                state.form[field] = value;
+                baseline[field] = value;
+                if (field === "draft_partida") state.newPartida = value;
+                if (field === "draft_description") state.newDescription = value;
+            }
         }
+        for (const [kind, field, remote] of [["line", "workLines", report.work_lines],
+            ["material", "materialLines", report.materials], ["delivery", "deliveryLines", report.deliveries]]) {
+            const old = state[field];
+            const rows = [];
+            for (const incoming of remote || []) {
+                const key = `${kind}:${incoming.id}`;
+                const local = old.find(r => r.id === incoming.id);
+                const base = this._reportRowBaseline.get(key);
+                if (!local || !base) {
+                    rows.push({ ...incoming });
+                    this._reportRowBaseline.set(key, { ...incoming });
+                    continue;
+                }
+                for (const name of Object.keys(incoming)) {
+                    if (String(local[name]) === String(base[name])) {
+                        local[name] = incoming[name];
+                        base[name] = incoming[name];
+                    }
+                }
+                rows.push(local);
+            }
+            for (const local of old) {
+                if (rows.some(r => r.id === local.id)) continue;
+                const base = this._reportRowBaseline.get(`${kind}:${local.id}`);
+                if (base && Object.keys(base).some(k => String(local[k]) !== String(base[k]))) {
+                    // No descartar silenciosamente una edición local de una fila borrada.
+                    rows.push(local);
+                    state.conflict = true;
+                    state.error = "Otro operario eliminó una línea que estabas editando. Actualiza el parte.";
+                } else {
+                    this._reportRowBaseline.delete(`${kind}:${local.id}`);
+                }
+            }
+            state[field] = rows;
+        }
+        state.participants = (report.participants || []).map(r => ({ ...r }));
+        state.media = (report.media || []).map(r => ({ ...r }));
+        if (state.materialLines.length) state.materialEnabled = true;
+        if (state.deliveryLines.length) state.deliveryEnabled = true;
+        if (!document.getElementById("o_ep_signature_customer")?.dataset.signed) {
+            if (state.customerSigner === (state.report.customer_signer || "")) state.customerSigner = report.customer_signer || "";
+            this._reportSignatureBaseline = report.customer_signature || "";
+        }
+        if (!document.getElementById("o_ep_signature_operator")?.dataset.signed) {
+            this._reportOperatorBaseline = (report.operator_signatures || []).find(r => r.employee_id === this.portalEmployeeId)?.image || "";
+        }
+        state.report = report;
+        this._reportSyncRevision = report.revision;
+        // Si un compañero desactiva un tramo mientras está abierto, regresar
+        // a su pregunta de elección en vez de dejar una pantalla sin contenido.
+        if (this.state.active_display === "reports_wizard" && !this.reportWizardSteps().includes(state.step)) {
+            state.step = ({work_2: "work2_choice", travel_1: "travel_choice",
+                travel2_choice: "travel_choice", travel_2: "travel_choice",
+                materials: "materials_choice", deliveries: "deliveries_choice"})[state.step] || "work_1";
+        }
+    },
+
+    async reportPoll() {
+        const screen = this.state.active_display;
+        if (!["reports_home", "reports_edit", "reports_wizard"].includes(screen) || this._reportPolling || document.hidden ||
+            this.workReport.loading || this.workReport.mediaUploading || this.workReport.sharePreparing ||
+            this.workReport.shareReady || this.workReport.confirmDelete) return;
+        const id = screen !== "reports_home" ? this.reportActiveId() : null;
+        this._reportPolling = true;
+        const mutation = this._reportMutationCounter || 0;
+        try {
+            const response = await this.reportRequest("sync", { report_id: id, revision: this._reportSyncRevision });
+            if (this.state.active_display !== screen || (id && id !== this.reportActiveId()) ||
+                mutation !== (this._reportMutationCounter || 0)) return;
+            if (!id) { this.workReport.reports = response.reports || []; return; }
+            if (!response.report) return;
+            const reset = response.report.reset_version !== this._reportResetVersion;
+            if (reset) {
+                if (this._reportSavePromise || this._reportLinePromises.size || this._reportExtraPromises.size) return;
+                this.reportLoadData(response.report);
+                this.workReport.error = "El parte se ha restablecido por otro participante.";
+                this.reportOpenLoaded();
+                return;
+            }
+            if (this._reportSavePromise || this._reportLinePromises.size || this._reportExtraPromises.size ||
+                this.workReport.loading || this.workReport.mediaUploading || this.workReport.sharePreparing ||
+                this.workReport.confirmDelete) return;
+            this.reportMergeRemote(response.report);
+        } catch (error) {
+            if (id && this.state.active_display === screen && id === this.reportActiveId() &&
+                ["forbidden", "expired"].includes(error.code)) {
+                this.reportResetSaveState();
+                this.workReport.report = null;
+                this.workReport.draftId = 0;
+                await this.portalOpenReports();
+                this.workReport.error = error.message;
+            }
+        } finally { this._reportPolling = false; }
     },
 
     async reportRefreshShared() {
         if (this.workReport.loading || !this.reportActiveId()) return;
-        if (this.reportHasUnadded("material") || this.reportHasUnadded("delivery") ||
-            this.workReport.newPartida.trim() || this.workReport.newDescription.trim()) {
-            this.workReport.error = "Primero añade las líneas que estás escribiendo antes de actualizar.";
-            return;
+        if (this.workReport.conflict) {
+            if (!window.confirm("Descartar los cambios locales no guardados y cargar la versión actual del parte?")) return;
+            if (this._reportSavePromise || this._reportLinePromises.size || this._reportExtraPromises.size) return;
+            this.reportResetSaveState();
+        } else {
+            if (this.reportHasUnadded("material") || this.reportHasUnadded("delivery")) {
+                this.workReport.error = "Primero añade las líneas que estás escribiendo antes de actualizar.";
+                return;
+            }
+            if (!(await this.reportFlushAll())) return;
         }
-        if (!(await this.reportFlushAll())) return;
+        const step = this.workReport.step;
+        const wasWizard = this.state.active_display === "reports_wizard";
+        const resetVersion = this._reportResetVersion;
         await this.reportEdit(this.reportActiveId());
+        if (wasWizard && this.state.active_display === "reports_wizard" &&
+            resetVersion === this._reportResetVersion && this.reportWizardSteps().includes(step)) {
+            this.workReport.step = step;
+        }
     },
 
     async reportMediaSelected(event) {
@@ -758,6 +779,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                     const data = new FormData();
                     data.append("csrf_token", token.csrf_token);
                     data.append("report_id", String(this.reportActiveId()));
+                    data.append("reset_version", String(this._reportResetVersion));
                     data.append("file", file, file.name);
                     const xhr = new XMLHttpRequest();
                     xhr.open("POST", "/hr_employee_portal/work_report/media/upload", true);
@@ -979,47 +1001,10 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         this.reportResetShare();
     },
 
-    reportIsOwner() {
-        return Boolean(this.workReport.report && this.workReport.report.owner_id === this.portalEmployeeId);
-    },
-
     reportHasUnadded(kind) {
         const row = kind === "material" ? this.workReport.newMaterial : this.workReport.newDelivery;
         const empty = kind === "material" ? EMPTY_MATERIAL : EMPTY_DELIVERY;
         return Object.keys(empty).some((key) => String(row[key] ?? "") !== String(empty[key] ?? ""));
-    },
-
-    async reportFindEmployees() {
-        this.workReport.error = "";
-        const query = this.workReport.employeeQuery.trim();
-        if (query.length < 2) {
-            this.workReport.error = "Escribe al menos dos caracteres del nombre.";
-            return;
-        }
-        try {
-            const result = await this.reportRequest("employees", { query });
-            this.workReport.employeeResults = result.employees;
-        } catch (error) { this.reportError(error); }
-    },
-
-    async reportToggleParticipant(person) {
-        if (this.workReport.loading || !this.reportIsOwner() || this.workReport.type !== "collective") return;
-        const exists = this.workReport.participants.some((item) => item.id === person.id);
-        if (exists && person.id === this.portalEmployeeId) return;
-        const ids = this.workReport.participants.filter((item) => item.id !== person.id).map((item) => item.id);
-        if (!exists) ids.push(person.id);
-        this.workReport.loading = true;
-        this.workReport.error = "";
-        try {
-            const response = await this.reportRequest("participants", {
-                report_id: this.reportActiveId(), participant_ids: ids,
-            });
-            this.workReport.report = response.report;
-            this.workReport.participants = (response.report.participants || []).map((row) => ({ ...row }));
-            this.workReport.employeeResults = [];
-            this.workReport.employeeQuery = "";
-        } catch (error) { this.reportError(error); }
-        finally { this.workReport.loading = false; }
     },
 
     reportExtraChanged(kind, line) {
@@ -1049,9 +1034,14 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
                 delete data.id;
                 if (kind === "material") data.quantity = Number(data.quantity);
                 this.workReport.saveStatus = "saving";
-                await this.reportRequest(`${kind}/update`, {
+                const result = await this.reportRequest(`${kind}/update`, {
                     report_id: this.reportActiveId(), row_id: line.id, data,
+                    expected: this._reportRowBaseline.get(key),
                 });
+                this._reportRowBaseline.set(key, { ...result.line });
+                for (const field of Object.keys(data)) {
+                    if (String(line[field]) === String(data[field])) line[field] = result.line[field];
+                }
                 this._reportExtraSaved.set(key, version);
             }
         })();
@@ -1080,6 +1070,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             const result = await this.reportRequest(`${kind}/add`, {
                 report_id: this.reportActiveId(), data,
             });
+            this._reportRowBaseline.set(`${kind}:${result.line.id}`, { ...result.line });
             if (kind === "material") {
                 this.workReport.materialLines.push({ ...result.line });
                 this.workReport.newMaterial = { ...EMPTY_MATERIAL };
@@ -1100,7 +1091,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             if (this._reportExtraTimers.has(key)) clearTimeout(this._reportExtraTimers.get(key));
             this._reportExtraTimers.delete(key);
             if (this._reportExtraPromises.has(key)) await this._reportExtraPromises.get(key);
-            await this.reportRequest(`${kind}/delete`, { report_id: this.reportActiveId(), row_id: line.id });
+            await this.reportRequest(`${kind}/delete`, { report_id: this.reportActiveId(), row_id: line.id, expected: this._reportRowBaseline.get(key) });
             if (kind === "material") this.workReport.materialLines = this.workReport.materialLines.filter((row) => row.id !== line.id);
             else this.workReport.deliveryLines = this.workReport.deliveryLines.filter((row) => row.id !== line.id);
             this._reportExtraVersions.delete(key);
@@ -1177,9 +1168,12 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             const response = await this.reportRequest("signature", {
                 report_id: this.reportActiveId(), kind, image, clear,
                 signer: kind === "customer" ? this.workReport.customerSigner : "",
+                expected: kind === "customer" ? this._reportSignatureBaseline : this._reportOperatorBaseline,
             });
             this.workReport.report = response.report;
             this.workReport.customerSigner = response.report.customer_signer || "";
+            this._reportSignatureBaseline = response.report.customer_signature || "";
+            this._reportOperatorBaseline = (response.report.operator_signatures || []).find(r => r.employee_id === this.portalEmployeeId)?.image || "";
             this.reportSignatureClear(kind);
             this.workReport.saveStatus = "saved";
         } catch (error) { this.reportError(error); }

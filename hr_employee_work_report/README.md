@@ -1,39 +1,41 @@
-# ÓPTIMA — Parte de trabajo móvil · Odoo 18 Community
+# ÓPTIMA — Partes de trabajo asignados · Odoo 18 Community
 
-**Versión: 18.0.1.5.2**. Este módulo complementa `hr_attendance_employee_portal` y mantiene los partes accesibles desde su tarea, sin aplicación independiente.
+**Versión: 18.0.1.6.2** (actualización desde 18.0.1.6.1).
 
+## Funcionamiento
 
-## Nueva opción Compartir PDF (18.0.1.5.2)
+- Administración asigna usuarios en `project.task.user_ids` (Personas asignadas). Se resuelven por `hr.employee.user_id`, compañía y autorización de la tarjeta del portal. Debe haber un PV confirmado asociado a la tarea o a su proyecto, y la tarea debe estar activa y no cerrada/cancelada.
+- La primera asignación genera un parte de hoy, vacío y editable. Si el operario ya tiene parte de hoy en otra tarea, la nueva asignación se programa para mañana. La última asignación recibida es la planificación vigente del empleado. El parte actual no se modifica al añadirlo a otra tarea; **no hace falta quitarlo de la tarea de hoy para preparar la de mañana**.
+- Una tarea con varios operarios disponibles comparte un único parte diario. Si se retira uno, los datos comunes se conservan; solo se retira su acceso y su firma. Si no queda ninguno, se elimina el borrador. Si la tarea se mantiene asignada, se genera un nuevo parte cada día, incluidos fines de semana, hasta desasignar, archivar o finalizar la tarea.
+- Retirar un operario de un borrador editado requiere una confirmación administrativa. Al guardar el campo de asignados estándar, Odoo revierte el cambio y ofrece abrir un asistente de confirmación. También se puede utilizar el botón **Gestionar operarios / partes** junto a Personas asignadas. Revisar el aviso y marcar la aceptación antes de confirmar. Cancelar no altera las asignaciones guardadas. Si se editaban otros campos en el formulario al aparecer el aviso, deben guardarse de nuevo aparte.
+- El portal no puede crear, eliminar, cambiar de PV, tarea, modalidad ni modificar participantes. Todas esas rutas se bloquean también en servidor. Cada participante puede editar el mismo registro; solo la firma personal queda vinculada al firmante. **Restablecer parte** vacía los datos de todos los participantes tras confirmación, sin borrar el número, fecha, PV, tarea ni participantes.
+- Sincronización automática mediante consulta RPC autorizada cada 2 segundos mientras la pantalla está visible. No requiere configuración adicional de WebSocket. Es casi en tiempo real (no push). Las consultas pasivas no deben extender el vencimiento de la sesión PIN. Los cambios se fusionan por campo y por línea, con comprobación de la versión de restablecimiento y comparación con el valor que vio el usuario. Ante un conflicto no se sobrescribe silenciosamente; **Actualizar ahora** permite cargar la versión actual tras confirmar el descarte de cambios locales pendientes. Las firmas personales de cada usuario se mantienen separadas.
+- La activación diaria tiene un cron independiente del cierre e integración. Con `00:00`, el parte anterior deja de ser editable al llegar la medianoche de Madrid y el nuevo aparece al ejecutarse el cron (normalmente en el siguiente minuto). El nuevo parte no espera a que termine una transferencia S3 o a que se resuelva un error de PDF. Si el cierre se ha configurado antes de medianoche, después de esa hora se programa para mañana.
+- Se admite guardar un horario incompleto durante el día. Al vencer el plazo, un parte sin horarios válidos se cierra con aviso, se archivan el PDF y el multimedia, y no se generan horas ficticias ni se reintenta indefinidamente el cálculo de horas. El estado de integración será `Sin horarios válidos` una vez archivado el PDF. Administración puede revisar y corregir el parte y volver a procesarlo; revisar también el PDF archivado tras una corrección.
+- Se mantiene la configuración por departamento, autenticación PIN, previsualización, compartir PDF, cierre automático, imputación válida de horas y S3. No se modifica `hr_attendance_employee_portal` ni se crean nuevas URL personales.
 
-- En **Editar borrador** aparecen **Previsualizar** y **Compartir** en dos columnas; **Eliminar borrador** aparece debajo, separado, únicamente para quien creó el parte.
-- Al pulsar **Compartir**, se guardan las respuestas pendientes y se obtiene por la ruta existente un PDF actualizado, autorizado para el operario con PIN. **No se archiva ni se cierra el borrador**, ni se crean partes de horas.
-- El archivo se mantiene únicamente en la memoria del navegador. La pantalla muestra **Compartir en el móvil** (menú nativo de aplicaciones) y **Descargar PDF**. El segundo toque en «Compartir en el móvil» es necesario para conservar la activación de usuario exigida por los navegadores.
-- Se requiere **HTTPS** y un navegador compatible para compartir directamente un PDF a WhatsApp u otras apps. En `http://IP:puerto`, únicamente se ofrece **Descargar PDF** para compartirlo manualmente. `localhost` puede considerarse contexto seguro, pero eso no garantiza soporte de archivos en todos los navegadores.
-- El PDF se obtiene únicamente desde una ruta previamente protegida por sesión PIN y pertenencia al parte. No se crea un link de descarga público ni se cambia el módulo S3.
-- Si hay partidas/materiales/albaranes escritos pero aún sin «Añadir», se avisa para que se guarden antes de generar la copia a compartir.
-- Versión de ejemplo: actualizar con `-u hr_employee_work_report`, reiniciar, recargar navegador; **no generar nuevas URLs**.
+## Actualización y asignaciones anteriores
 
-## Novedades
+1. Haz copia de seguridad de PostgreSQL, filestore y directorio privado de temporales. Instala primero en una copia de pruebas. **No desinstales** el módulo anterior.
+2. Sustituye la carpeta `hr_employee_work_report`. Mantén las dependencias actuales, incluido `aglow_s3_attachment_storage` 18.0.1.0.5. Reinicia Odoo, actualiza el módulo (`-u hr_employee_work_report -d NOMBRE_BD --stop-after-init` con la configuración habitual) y reinicia el servicio normal.
+3. Recarga el navegador móvil sin caché. Comprueba los permisos de la tarjeta en Empleados > Departamentos, la relación usuario-empleado y el PV de cada tarea.
+4. Revisa las acciones planificadas **ÓPTIMA: activar partes asignados** (nueva, cada minuto), cierre, subida S3, recuperación de adjuntos y limpieza de temporales.
+5. En la primera ejecución del nuevo cron se inicializa la planificación de asignaciones existentes cuando hay una sola tarea activa elegible, o cuando el parte de hoy identifica inequívocamente una de ellas. Si un operario tiene varias tareas activas sin parte de hoy, no se elige arbitrariamente: el cron registra un aviso en el log. Abre la tarea correcta y usa **Gestionar operarios / partes** para confirmar la asignación. Este botón también inicializa un operario previamente asignado sin planificación. Los partes históricos no se reescriben.
 
-- Última sección **Añadir adjuntos** en el cuestionario y en el acordeón de edición. Admite fotos, vídeos y audios, con selección múltiple y carga **secuencial desde el móvil**.
-- Los archivos se guardan en una **zona privada temporal del servidor**, NO en `ir.attachment` ni en S3 durante el borrador. Pueden visualizarse o eliminarse antes del cierre.
-- El cierre automático se configura en **Ajustes → Opciones generales → Partes de trabajo ÓPTIMA**, campo editable **Hora de cierre automático (HH:MM)**, por defecto `00:00` (Europe/Madrid).
-- La hora elegida se fija individualmente en los nuevos partes. Los cambios de ajustes no modifican borradores existentes. Los borradores anteriores a esta versión conservan la medianoche.
-- Tras el cierre, un cron selecciona **UN archivo** por ejecución (cada minuto) y lo sube por streaming multipart a S3 mediante el cliente S3 configurado en el módulo `aglow_s3_attachment_storage`. El archivo definitivo se relaciona con `project.task` y se verifica su existencia antes de borrar el temporal.
-- Los fallos de S3 permanecen pendientes y se reintentan con retardo creciente. Un segundo cron recorre y recupera **adjuntos ordinarios de Odoo que se quedaron en el filestore local** por una caída de S3, con verificación HEAD antes de limpiar.
-- Los adjuntos multimedia no se listan en el PDF del parte; quedan asociados a la tarea del PV una vez procesados.
+## Comprobación funcional en entorno de pruebas
 
-## Antes de actualizar
+1. Asigna un usuario técnico a una tarea con PV confirmado: aparece un parte individual vacío, sin botón de creación.
+2. Asigna un segundo usuario disponible a esa tarea: ambos deben abrir el mismo ID de parte colectivo desde dos sesiones PIN independientes.
+3. Cambia observaciones en un móvil y materiales en el otro. Ambos cambios deben persistir y reflejarse tras la sincronización. Prueba la edición simultánea del mismo campo, desconexión y reconexión.
+4. Prueba subir fotos simultáneamente, firmar con cada usuario, preparar PDF y resetear el parte desde un participante. El segundo dispositivo debe ver el contenido vacío y los mismos datos de asignación. Prueba una subida en curso durante el reset.
+5. Desasigna un usuario de un colectivo editado: cancela primero y verifica que no cambia nada; luego confirma y verifica que se conserva el contenido compartido, retirando solo acceso y firma. Repite con el último participante, verificando el aviso y la eliminación. En un parte vacío no debe solicitar pérdida de datos.
+6. Asigna a un operario con parte de hoy a otra tarea sin retirar la anterior: debe aparecer mañana, y repetirse diariamente mientras siga asignado. Verifica una desasignación de mañana antes de que se active.
+7. Comprueba el cierre de un parte con horas válidas y otro vacío: PDF, una imputación por participante solo si hay horas válidas, y transferencia S3 según la infraestructura existente. Confirma que el nuevo día no se bloquea por un error de S3.
+8. Revisa la actualización de activos históricos, las tareas ambiguas y las compañías. Comprueba que las rutas antiguas de creación, cambio de asignación y borrado rechazan peticiones directas desde el portal.
 
-1. Realiza una **copia de seguridad** de PostgreSQL y del filestore del Odoo de pruebas. No desinstales el módulo anterior.
-2. Asegúrate de tener **`aglow_s3_attachment_storage` 18.0.1.0.5** instalado y funcionando. Se añade como dependencia explícita para poder utilizar sus métodos S3 y preservar la configuración existente.
-3. Sustituye la carpeta `hr_employee_work_report`, reinicia el servicio, actualiza el módulo desde Aplicaciones y recarga el móvil sin caché.
-4. Comprueba en **Ajustes → General → Partes de trabajo ÓPTIMA** que la hora sea `00:00` o ajusta el valor HH:MM. Los cambios afectarán únicamente a partes nuevos.
-5. En **Ajustes → Técnico → Automatización → Acciones planificadas** revisa estas acciones activas:
-   - `ÓPTIMA: cierre de partes de trabajo vencidos` (ya existente, cada minuto).
-   - `ÓPTIMA: subir un adjunto del parte a S3` (nuevo, cada minuto).
-   - `ÓPTIMA: recuperar adjunto local pendiente de S3` (nuevo, cada 5 minutos).
-   - `ÓPTIMA: limpiar temporales huérfanos de partes` (nuevo, cada 12 horas).
+## Pruebas y alcance
+
+Se incluyen pruebas `TransactionCase` en `tests/test_assignment.py` para ejecutar con `--test-enable --test-tags /hr_employee_work_report` en una base de pruebas. Se han comprobado estáticamente Python, JavaScript, XML, manifiesto, ACL y correspondencia de métodos OWL. No se ha ejecutado Odoo, PostgreSQL, el motor QWeb/OWL real, wkhtmltopdf ni S3 en el entorno de preparación; validar antes de producción.
 
 ## Infraestructura y límites
 
@@ -44,24 +46,25 @@
 - La configuración de S3 **Production Only** del módulo externo debe permitir escrituras en el entorno donde hagas las pruebas, o los archivos permanecerán temporalmente con error de reintento.
 - El modelo de S3 suministrado se consulta, **pero no se modifica ni se redistribuye**. El proceso de subida evita su ruta de carga completa de binarios `datas` para admitir ficheros multimedia grandes; registra metadatos compatibles de Odoo tras verificar el objeto S3.
 
-## Prueba funcional sugerida
 
-1. Crea un parte en la URL personal con PIN, elige el PV y la tarea, y completa los pasos del cuestionario hasta **Añadir adjuntos**.
-2. Adjunta una imagen, un audio y un vídeo pequeño. Comprueba progreso, visualización y eliminación de uno de ellos. Sal y vuelve a entrar: deberían mantenerse los restantes.
-3. Desde el segundo operario del mismo parte colectivo, comprueba que ve los mismos adjuntos.
-4. En pruebas, configura una hora futura próxima, **crea un nuevo borrador después de guardar ese ajuste** y deja que venza. Confirma el bloqueo del portal, el cierre y, después, la transferencia S3 del primer archivo.
-5. Verifica que los ficheros aparecen como adjuntos en la tarea de Proyecto, que los objetos existen en el bucket y que el temporal se elimina en el siguiente cron.
-6. Interrumpe temporalmente las credenciales de S3 y verifica que el adjunto conserva el estado de error y que vuelve a intentarse sin duplicar registros tras recuperar la conexión.
-7. Comprueba que **Partes de trabajo** sigue sin aparecer como aplicación independiente.
+### 18.0.1.6.1 — Cuestionario inicial de partes asignados
 
-> **Validación**: sintaxis Python y JavaScript, XML, integridad de manifiesto y pruebas aisladas de fecha límite, horario de verano y firmas de archivo. No se han ejecutado Odoo, PostgreSQL, el renderizador PDF ni un S3 real en este entorno. Se debe validar en la instancia de pruebas antes de producción.
+- El primer acceso a un parte nuevo abre el cuestionario original, sin solicitar PV, tarea, modalidad ni operarios. El cuestionario usa el registro ya asignado y las mismas rutas de autoguardado y sincronización colaborativa.
+- El indicador `questionnaire_completed` se guarda en el parte al pulsar «Ver resumen» después del último paso. No cierra el parte ni modifica el plazo de edición. Todos los participantes acceden al resumen una vez completado; si ya estaban en el cuestionario, pueden terminarlo sin perder su pantalla actual.
+- Si se sale antes de terminar, los datos guardados se conservan; al volver, el cuestionario comienza por el primer paso con esos datos. Restablecer el parte reinicia el cuestionario para todos.
+- Al actualizar desde 18.0.1.6.0, los borradores existentes con contenido conservan el acceso directo al resumen; los vacíos pasan al cuestionario. No se modifican las asignaciones ni el histórico.
+- Prueba manual: abrir un parte nuevo, comprobar las preguntas condicionales, salir y volver, completar el cuestionario, abrir desde otro participante y restablecer. Verificar que se siguen sincronizando cambios y que los partes cerrados no cambian.
+
+### 18.0.1.6.2 — Desplazamientos imputables
+
+- Las horas nuevas de `account.analytic.line` incluyen la unión de los intervalos de trabajo y los desplazamientos activados. Ejemplo: salida 07:45, llegada 08:30, trabajo 08:30–14:00 = 6,25 horas por participante. No se duplican solapamientos ni se imputan pausas sin actividad.
+- Se permiten desplazamientos incompletos durante el autoguardado; para finalizar el cuestionario o imputar horas deben tener salida y llegada válidas del mismo día. Si faltan datos al cierre, se conserva el comportamiento de integración incompleta sin horas ficticias.
+- No se recalculan imputaciones ya creadas, no se cambian fichajes ni el PDF. Los desplazamientos desactivados no cuentan. No se admiten tramos que crucen medianoche.
 
 
-## Acceso por departamento – 18.0.1.5.5
+### 18.0.1.6.3 — Selección del vehículo de flota
 
-- La tarjeta **Parte de trabajo** solo aparece para los departamentos a los que el administrador haya asignado esa tarjeta.
-- Durante la actualización se intenta asignar **una única vez** la tarjeta a los departamentos cuyo nombre sea `Técnico` (comparación insensible a mayúsculas y tildes). Si no existe ninguno, el administrador debe asignarlo manualmente en la ficha del departamento.
-- Después de la configuración inicial, las actualizaciones **no modifican** la asignación del administrador.
-- Las rutas públicas, previsualizaciones PDF y archivos multimedia comprueban de nuevo el departamento autorizado, también si había una sesión PIN abierta.
-- Un empleado que pase a otro departamento no podrá abrir sus borradores desde el portal mientras no tenga permiso para la tarjeta, aunque siga siendo participante. Los responsables podrán seguir gestionando el parte desde Odoo.
-- Las funciones de integración nocturna, horas y S3 no cambian.
+- Dependencia estándar `fleet`. El cuestionario y Datos generales del portal ofrecen un selector de vehículos activos en el estado estándar Registrado, ordenados por matrícula, de la compañía del PV o compartidos (sin compañía). No se filtra por conductor. Si no se ha utilizado vehículo, puede dejarse sin seleccionar.
+- Se persiste `vehicle_id` (Many2one a `fleet.vehicle`) y una identificación histórica (`vehicle_name`, matrícula y modelo). Se mantiene el PDF existente y el historial de texto sin migrar ni intentar adivinar coincidencias. Si un vehículo se archiva, cambia de estado o desaparece, la identificación ya guardada se conserva; no puede seleccionarse de nuevo como vehículo disponible.
+- La ruta autorizada de edición verifica el identificador contra el dominio de flota y usa la misma revisión y control de conflictos de los demás campos. No se conceden permisos de gestión de flota a los empleados; se transmiten únicamente ID y etiqueta. El backend muestra el texto histórico y permite seleccionar desde el parte a quienes ya tienen permisos de flota. Restablecer el parte limpia el vínculo y la identificación.
+- Prueba manual: abrir un parte nuevo y comprobar las matrículas de Registrado; seleccionar, continuar, regresar al resumen y cambiar el vehículo desde otro participante. Verificar la sincronización, PDF, restablecimiento, vehículos archivados y partes antiguos. No se alteran el cálculo de horas, asignaciones ni el cierre.

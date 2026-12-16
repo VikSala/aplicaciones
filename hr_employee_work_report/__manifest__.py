@@ -1,12 +1,13 @@
 {
     "name": "Partes de trabajo - Portal del empleado",
     "summary": "Partes móviles, adjuntos S3, cierre configurable y compartir PDF",
-    "version": "18.0.1.5.5",
+    "version": "18.0.1.6.3",
     "category": "Project",
     "license": "LGPL-3",
-    "depends": ["hr_attendance_employee_portal", "sale_project", "hr_timesheet", "aglow_s3_attachment_storage"],
+    "depends": ["hr_attendance_employee_portal", "sale_project", "hr_timesheet", "fleet", "aglow_s3_attachment_storage"],
     "data": [
         "security/ir.model.access.csv",
+        "security/assignment_rules.xml",
         "data/portal_actions.xml",
         "data/ir_sequence.xml",
         "data/ir_cron.xml",
@@ -14,6 +15,7 @@
         "views/res_config_settings_views.xml",
         "views/work_report_views.xml",
         "views/project_task_views.xml",
+        "views/assignment_views.xml",
         "reports/work_report_template.xml",
     ],
     "assets": {

@@ -22,10 +22,12 @@ class EmployeePortalAction(models.Model):
         """
         parameter = self.env["ir.config_parameter"].sudo()
         key = "hr_employee_work_report.portal_department_initialized"
-        if parameter.get_param(key) == "1":
-            return
         card = self.env.ref("hr_employee_work_report.portal_action_work_report", raise_if_not_found=False)
         if not card:
+            return
+        if card.description == "Crear o editar partes":
+            card.sudo().write({"description": "Consultar y editar partes asignados"})
+        if parameter.get_param(key) == "1":
             return
         if not card.department_ids:
             departments = self.env["hr.department"].sudo().search([])

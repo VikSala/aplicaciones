@@ -1,0 +1,36 @@
+<odoo>
+    <record id="view_work_report_assignment_confirm" model="ir.ui.view">
+        <field name="name">employee.work.report.assignment.confirm.form</field>
+        <field name="model">employee.work.report.assignment.confirm</field>
+        <field name="arch" type="xml">
+            <form string="Gestionar personas asignadas">
+                <group><field name="original_users" invisible="1" force_save="1"/><field name="task_id" force_save="1"/><field name="user_ids" widget="many2many_tags" domain="[('share','=',False)]"/></group>
+                <div class="alert alert-warning" role="alert" invisible="not warning">
+                    <strong>Hay partes de trabajo ya editados. Revise las consecuencias:</strong>
+                    <field name="warning" readonly="1" nolabel="1"/>
+                    <field name="accept_loss"/>
+                    <label for="accept_loss"/>
+                </div>
+                <footer><button name="action_confirm" type="object" string="Confirmar asignación" class="btn-primary"/>
+                    <button string="Cancelar" special="cancel" class="btn-secondary"/></footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_work_report_assignment_confirm" model="ir.actions.act_window">
+        <field name="name">Gestionar personas asignadas</field>
+        <field name="res_model">employee.work.report.assignment.confirm</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="view_work_report_assignment_confirm"/>
+        <field name="target">new</field>
+    </record>
+    <record id="view_project_task_work_report_assignment" model="ir.ui.view">
+        <field name="name">project.task.form.work.report.assignment</field>
+        <field name="model">project.task</field>
+        <field name="inherit_id" ref="project.view_task_form2"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='user_ids']" position="after">
+                <button name="action_work_report_manage_assignment" type="object" string="Gestionar operarios / partes" class="btn-link" groups="project.group_project_user" invisible="not id"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

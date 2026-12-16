@@ -1,4 +1,4 @@
-"""RPC móvil de los borradores; sesión PIN y propiedad comprobadas en cada operación."""
+"""RPC móvil de partes asignados; sesión PIN y participación verificadas."""
 
 import re
 import base64
@@ -15,11 +15,9 @@ from odoo.exceptions import ValidationError
 
 from odoo import http
 from odoo.http import request
-from odoo.osv import expression
 
-from odoo.addons.hr_attendance_employee_portal.controllers.main import authorized_employee
-from odoo.addons.hr_employee_work_report.models.work_report import current_work_date, close_deadline_utc, valid_work_hours
-from odoo.addons.hr_employee_work_report.models.settings import configured_close_time
+from odoo.addons.hr_attendance_employee_portal.controllers.main import authorized_employee, SESSION_KEY
+from odoo.addons.hr_employee_work_report.models.work_report import current_work_date
 from odoo.addons.hr_employee_work_report.models.media import (
     EXT_MIME, MAX_FILES, MAX_TOTAL, MAX_FILE_SIZE, _valid_magic, staging_path,
 )
@@ -34,7 +32,6 @@ TIME_FIELDS = (
     "work1_start", "work1_end", "work2_start", "work2_end",
 )
 TEXT_FIELDS = {
-    "vehicle_name": 160,
     "travel1_from": 180, "travel1_to": 180,
     "travel2_from": 180, "travel2_to": 180,
     "observations": 6000, "draft_partida": 80, "draft_description": 5000,
@@ -69,6 +66,8 @@ def _delivery_data(line):
 def _report_data(report, include_images=True):
     return {
         "id": report.id,
+        "revision": report.revision, "reset_version": report.reset_version,
+        "questionnaire_completed": report.questionnaire_completed,
         "name": report.name,
         "pv": report.order_id.name,
         "order_id": report.order_id.id,
@@ -95,7 +94,10 @@ def _report_data(report, include_images=True):
         "media": [{"id": m.id, "name": m.name, "size": m.size_bytes,
                    "mimetype": m.mimetype, "state": m.state}
                   for m in report.media_ids.sorted("id")],
+        "vehicle_name": report.vehicle_name or "",
+        **({"vehicle_options": report._portal_vehicle_options()} if include_images else {}),
         "form": {
+            "vehicle_id": report._portal_vehicle_value(),
             **{f: report[f] or "" for f in (*TEXT_FIELDS.keys(), *TIME_FIELDS)},
             **{f: bool(report[f]) for f in BOOL_FIELDS},
             "work_finished": report.work_finished or "",
@@ -115,7 +117,7 @@ class EmployeeWorkReportPortal(http.Controller):
         return employee, None
 
     @staticmethod
-    def _editable_report(employee, report_id):
+    def _editable_report(employee, report_id, lock=False, reset_version=None):
         try:
             rid = int(report_id)
         except (ValueError, TypeError):
@@ -126,62 +128,19 @@ class EmployeeWorkReportPortal(http.Controller):
         ], limit=1)
         if not report:
             return None, _reply_error("No tienes acceso a este parte.", "forbidden")
+        if lock:
+            if not report._lock_for_edit() or employee not in report.participant_ids:
+                return None, _reply_error("El parte ya no está asignado a tu usuario.", "forbidden")
+            if type(reset_version) is not int or reset_version != report.reset_version:
+                return None, _reply_error("El parte se ha restablecido. Actualiza antes de continuar.", "conflict")
         # Bloqueo efectivo por fecha en el servidor, no depende de ejecutar ir.cron.
         if not report._portal_editable():
             return None, _reply_error("Este parte ya no es editable.", "expired")
         return report, None
 
-    @staticmethod
-    def _check_order_task(order_id, task_id):
-        try:
-            order_id, task_id = int(order_id), int(task_id)
-        except (ValueError, TypeError):
-            return None, None, _reply_error("Selecciona un PV y su tarea.")
-        order = request.env["sale.order"].sudo().search([
-            ("id", "=", order_id),
-            ("state", "in", ["sale", "done"]),
-        ], limit=1)
-        if not order:
-            return None, None, _reply_error("El PV no existe o no es un pedido confirmado.")
-        report_model = request.env["employee.work.report"].sudo()
-        task = request.env["project.task"].sudo().search(
-            expression.AND([
-                [("id", "=", task_id)],
-                report_model._task_domain_for_order(order),
-            ]),
-            limit=1,
-        )
-        if not task:
-            return None, None, _reply_error("La tarea no esta vinculada a este PV.")
-        return order, task, None
-
     @http.route("/hr_employee_portal/work_report/orders", type="json", auth="public")
-    def search_orders(self, query=""):
-        employee, err = self._employee_or_error()
-        if err:
-            return err
-        if not isinstance(query, str) or len(query.strip()) < 2:
-            return {"ok": True, "orders": []}
-        query = query.strip()[:80]
-        orders = request.env["sale.order"].sudo().search([
-            ("state", "in", ["sale", "done"]),
-            ("name", "ilike", query),
-        ], order="id desc", limit=25)
-        report_model = request.env["employee.work.report"].sudo()
-        found = []
-        for order in orders:
-            tasks = report_model._tasks_for_order(order)
-            if not tasks:
-                continue
-            found.append({
-                "id": order.id,
-                "name": order.name,
-                "customer": order.partner_id.name or "",
-                "tasks": [{"id": task.id, "name": task.name} for task in tasks],
-            })
-            if len(found) >= 12:
-                break
-        return {"ok": True, "orders": found}
+    def search_orders(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
 
     @http.route("/hr_employee_portal/work_report/list", type="json", auth="public")
     def list_reports(self):
@@ -197,36 +156,8 @@ class EmployeeWorkReportPortal(http.Controller):
         return {"ok": True, "reports": [_report_data(report, include_images=False) for report in reports]}
 
     @http.route("/hr_employee_portal/work_report/create", type="json", auth="public")
-    def create_report(self, order_id=None, task_id=None, report_type="individual",
-                      work1_start=None, work1_end=None):
-        employee, err = self._employee_or_error()
-        if err:
-            return err
-        if report_type not in ("individual", "collective"):
-            return _reply_error("Modalidad de parte no valida.")
-        order, task, err = self._check_order_task(order_id, task_id)
-        if err:
-            return err
-        try:
-            valid_work_hours(work1_start, work1_end)
-        except ValidationError as exc:
-            return _reply_error(str(exc))
-        deadline = close_deadline_utc(current_work_date(), configured_close_time(request.env))
-        if fields.Datetime.now() >= deadline:
-            return _reply_error("El horario de cierre de hoy ya ha pasado. No se pueden abrir nuevos partes.", "expired")
-        report = request.env["employee.work.report"].sudo().create({
-            "employee_id": employee.id,
-            "participant_ids": [(6, 0, [employee.id])],
-            "order_id": order.id,
-            "task_id": task.id,
-            "report_type": report_type,
-            "work1_start": work1_start,
-            "work1_end": work1_end,
-            "work_date": current_work_date(),
-            "state": "draft",
-            "portal_created": True,
-        })
-        return {"ok": True, "report": _report_data(report)}
+    def create_report(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
 
     @http.route("/hr_employee_portal/work_report/get", type="json", auth="public")
     def get_report(self, report_id=None):
@@ -236,68 +167,85 @@ class EmployeeWorkReportPortal(http.Controller):
         report, err = self._editable_report(employee, report_id)
         if err:
             return err
-        return {
-            "ok": True,
-            "report": _report_data(report),
-            "tasks": [
-                {"id": task.id, "name": task.name}
-                for task in request.env["employee.work.report"].sudo()._tasks_for_order(report.order_id)
-            ],
-        }
-
-    @http.route("/hr_employee_portal/work_report/update", type="json", auth="public")
-    def update_report(self, report_id=None, order_id=None, task_id=None,
-                      report_type="individual"):
-        employee, err = self._employee_or_error()
-        if err:
-            return err
-        report, err = self._editable_report(employee, report_id)
-        if err:
-            return err
-        if report_type not in ("individual", "collective"):
-            return _reply_error("Modalidad de parte no valida.")
-        order, task, err = self._check_order_task(order_id, task_id)
-        if err:
-            return err
-        if employee != report.employee_id and (
-            order != report.order_id or task != report.task_id or report_type != report.report_type
-        ):
-            return _reply_error("Solo el responsable puede cambiar el PV, la tarea o la modalidad.", "forbidden")
-        vals = {"order_id": order.id, "task_id": task.id, "report_type": report_type}
-        if report_type == "individual":
-            vals["participant_ids"] = [(6, 0, [report.employee_id.id])]
-            report.signature_ids.filtered(lambda row: row.employee_id != report.employee_id).unlink()
-        report.write(vals)
         return {"ok": True, "report": _report_data(report)}
 
-    @http.route("/hr_employee_portal/work_report/delete", type="json", auth="public")
-    def delete_report(self, report_id=None):
-        """Elimina únicamente borradores propios y del día en curso."""
+    @http.route("/hr_employee_portal/work_report/sync", type="json", auth="public")
+    def sync_report(self, report_id=None, revision=None):
+        # Una consulta pasiva no prolonga una sesión PIN abandonada.
+        previous = dict(request.session.get(SESSION_KEY) or {})
         employee, err = self._employee_or_error()
         if err:
             return err
+        if previous:
+            request.session[SESSION_KEY] = previous
+        if not report_id:
+            reports = request.env["employee.work.report"].sudo().search([
+                ("participant_ids", "in", [employee.id]), ("work_date", "=", current_work_date()),
+                ("state", "=", "draft"),
+            ], order="id desc", limit=100).filtered(lambda r: r._portal_editable())
+            return {"ok": True, "reports": [_report_data(r, include_images=False) for r in reports]}
         report, err = self._editable_report(employee, report_id)
         if err:
             return err
-        if report.employee_id != employee:
-            return _reply_error("Solo quien creó el parte puede eliminarlo.", "forbidden")
-        report.unlink()
-        return {"ok": True}
+        if revision == report.revision:
+            return {"ok": True, "unchanged": True}
+        return {"ok": True, "report": _report_data(report)}
+
+    @http.route("/hr_employee_portal/work_report/questionnaire/complete", type="json", auth="public")
+    def complete_questionnaire(self, report_id=None, reset_version=None):
+        employee, err = self._employee_or_error()
+        if err:
+            return err
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
+        if err:
+            return err
+        try:
+            report._complete_questionnaire()
+        except ValidationError as exc:
+            return _reply_error(str(exc))
+        return {"ok": True, "report": _report_data(report)}
+
+    @http.route("/hr_employee_portal/work_report/reset", type="json", auth="public")
+    def reset_report(self, report_id=None, reset_version=None, revision=None):
+        employee, err = self._employee_or_error()
+        if err: return err
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
+        if err: return err
+        if type(revision) is not int or revision != report.revision:
+            return _reply_error("El parte ha cambiado desde la confirmación. Actualiza y vuelve a confirmar.", "conflict")
+        report._reset_content()
+        return {"ok": True, "report": _report_data(report)}
+
+    @http.route("/hr_employee_portal/work_report/update", type="json", auth="public")
+    def update_report(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
+
+    @http.route("/hr_employee_portal/work_report/delete", type="json", auth="public")
+    def delete_report(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
 
     @http.route("/hr_employee_portal/work_report/details/update", type="json", auth="public")
-    def update_details(self, report_id=None, details=None):
+    def update_details(self, report_id=None, details=None, reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err:
             return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err:
             return err
         if not isinstance(details, dict):
             return _reply_error("Los datos enviados no son válidos.")
-        allowed = set(TEXT_FIELDS) | set(TIME_FIELDS) | set(BOOL_FIELDS) | {"work_finished"}
+        allowed = set(TEXT_FIELDS) | set(TIME_FIELDS) | set(BOOL_FIELDS) | {"work_finished", "vehicle_id"}
         if not set(details).issubset(allowed):
             return _reply_error("Hay campos no permitidos en este formulario.")
         vals = {}
+        if "vehicle_id" in details:
+            value = details["vehicle_id"]
+            if not isinstance(value, str) or (value and not re.fullmatch(r"[1-9][0-9]{0,9}", value)):
+                return _reply_error("Selecciona un vehículo registrado de la lista o indica que no se ha utilizado.")
+            vehicle_id = int(value) if value else False
+            if vehicle_id and vehicle_id > 2147483647:
+                return _reply_error("El vehículo seleccionado no es válido.")
+            vals["vehicle_id"] = vehicle_id
         for name, max_size in TEXT_FIELDS.items():
             if name in details:
                 value = details[name]
@@ -326,25 +274,35 @@ class EmployeeWorkReportPortal(http.Controller):
             ("travel2_enabled", ("travel2_depart", "travel2_arrive", "travel2_from", "travel2_to")),
             ("work2_enabled", ("work2_start", "work2_end")),
         ):
-            if not enabled(flag):
+            if flag in vals and not enabled(flag):
                 vals.update({key: False for key in dependent})
-        if not enabled("travel1_enabled"):
+            elif not enabled(flag) and any(vals.get(key) for key in dependent):
+                return _reply_error("Otro operario ha desactivado este tramo. Actualiza el parte.", "conflict")
+        if "travel1_enabled" in vals and not enabled("travel1_enabled"):
             vals["travel2_enabled"] = False
             vals.update({key: False for key in ("travel2_depart", "travel2_arrive", "travel2_from", "travel2_to")})
         if vals:
+            current = _report_data(report, include_images=False)["form"]
+            if not isinstance(expected, dict) or any(
+                key not in expected or (current[key] != expected[key] and current[key] != (
+                    str(value) if key == "vehicle_id" and value else (value or (False if key in BOOL_FIELDS else ""))))
+                for key, value in vals.items()
+            ):
+                return _reply_error("Otro operario ha cambiado estos campos. Actualiza el parte antes de sobrescribirlos.", "conflict")
             try:
                 with request.env.cr.savepoint():
                     report.write(vals)
+                    report._touch_content()
             except ValidationError as exc:
                 return _reply_error(str(exc))
         return {"ok": True, "report": _report_data(report)}
 
     @http.route("/hr_employee_portal/work_report/line/add", type="json", auth="public")
-    def add_line(self, report_id=None, partida="", description=""):
+    def add_line(self, report_id=None, partida="", description="", reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err:
             return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err:
             return err
         if not isinstance(partida, str) or len(partida) > 80:
@@ -358,14 +316,15 @@ class EmployeeWorkReportPortal(http.Controller):
             "report_id": report.id, "partida": partida.strip(),
             "description": description.strip(), "sequence": max_seq + 10,
         })
+        report._touch_content()
         return {"ok": True, "line": _line_data(line)}
 
     @http.route("/hr_employee_portal/work_report/line/update", type="json", auth="public")
-    def update_line(self, report_id=None, line_id=None, partida="", description=""):
+    def update_line(self, report_id=None, line_id=None, partida="", description="", reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err:
             return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err:
             return err
         try:
@@ -374,20 +333,27 @@ class EmployeeWorkReportPortal(http.Controller):
             return _reply_error("La partida seleccionada no es válida.")
         line = report.work_line_ids.filtered(lambda l: l.id == line_id)[:1]
         if not line:
-            return _reply_error("Esta partida no pertenece a tu parte.", "forbidden")
+            return _reply_error("La partida ya no existe en este parte. Actualiza antes de continuar.", "conflict")
         if not isinstance(partida, str) or len(partida) > 80:
             return _reply_error("La partida es demasiado larga.")
         if not isinstance(description, str) or len(description) > 5000:
             return _reply_error("La descripción es demasiado larga.")
-        line.write({"partida": partida.strip(), "description": description.strip()})
+        proposed = {"partida": partida.strip(), "description": description.strip()}
+        if not isinstance(expected, dict) or not all(k in expected for k in proposed):
+            return _reply_error("Actualiza la partida antes de editarla.", "conflict")
+        vals = {k: v for k, v in proposed.items() if v != expected[k]}
+        if any((line[k] or "") not in (expected[k], v) for k, v in vals.items()):
+            return _reply_error("Otro operario ha editado esta partida. Actualiza antes de continuar.", "conflict")
+        line.write(vals)
+        report._touch_content()
         return {"ok": True, "line": _line_data(line)}
 
     @http.route("/hr_employee_portal/work_report/line/delete", type="json", auth="public")
-    def delete_line(self, report_id=None, line_id=None):
+    def delete_line(self, report_id=None, line_id=None, reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err:
             return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err:
             return err
         try:
@@ -396,46 +362,26 @@ class EmployeeWorkReportPortal(http.Controller):
             return _reply_error("La partida seleccionada no es válida.")
         line = report.work_line_ids.filtered(lambda l: l.id == line_id)[:1]
         if not line:
-            return _reply_error("Esta partida no pertenece a tu parte.", "forbidden")
+            return _reply_error("La partida ya no existe en este parte. Actualiza antes de continuar.", "conflict")
+        if expected != _line_data(line):
+            return _reply_error("La partida ha cambiado. Actualiza antes de eliminarla.", "conflict")
         line.unlink()
+        report._touch_content()
         return {"ok": True}
 
 
     @http.route("/hr_employee_portal/work_report/employees", type="json", auth="public")
-    def employees(self, query=""):
-        employee, err = self._employee_or_error()
-        if err: return err
-        if not isinstance(query, str) or len(query.strip()) < 2: return {"ok": True, "employees": []}
-        domain = [("active", "=", True), ("name", "ilike", query.strip()[:70])]
-        found = request.env["hr.employee"].sudo().search(domain, limit=15, order="name")
-        return {"ok": True, "employees": [{"id": e.id, "name": e.name} for e in found]}
+    def employees(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
 
     @http.route("/hr_employee_portal/work_report/participants", type="json", auth="public")
-    def participants(self, report_id=None, participant_ids=None):
-        employee, err = self._employee_or_error()
-        if err: return err
-        report, err = self._editable_report(employee, report_id)
-        if err: return err
-        if report.employee_id != employee:
-            return _reply_error("Solo el responsable puede cambiar los participantes.", "forbidden")
-        if not isinstance(participant_ids, list) or len(participant_ids) > 30:
-            return _reply_error("Selecciona una lista válida de operarios (máximo 30).")
-        if any(type(item) is not int or item <= 0 for item in participant_ids):
-            return _reply_error("Los operarios deben existir en Odoo.")
-        ids = set(participant_ids) | {employee.id}
-        if report.report_type == "individual" and len(ids) != 1:
-            return _reply_error("Un parte individual solo admite al responsable.")
-        eligible = request.env["hr.employee"].sudo().search([("id", "in", list(ids)), ("active", "=", True)])
-        if len(eligible) != len(ids):
-            return _reply_error("Uno de los operarios ya no está activo o no existe.")
-        report.signature_ids.filtered(lambda row: row.employee_id.id not in ids).unlink()
-        report.write({"participant_ids": [(6, 0, list(ids))]})
-        return {"ok": True, "report": _report_data(report)}
+    def participants(self, **kwargs):
+        return _reply_error("La asignación y creación de partes corresponde a Administración.", "forbidden")
 
-    def _row(self, kind, action, report_id=None, row_id=None, data=None):
+    def _row(self, kind, action, report_id=None, row_id=None, data=None, reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err: return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err: return err
         if kind not in ("material", "delivery") or action not in ("add", "update", "delete"):
             return _reply_error("Operación no válida.")
@@ -446,9 +392,12 @@ class EmployeeWorkReportPortal(http.Controller):
             if type(row_id) is not int or row_id <= 0:
                 return _reply_error("Línea no válida.")
             entry = rows.filtered(lambda item: item.id == row_id)[:1]
-            if not entry: return _reply_error("La línea no pertenece al parte.", "forbidden")
+            if not entry: return _reply_error("La línea ya no existe en este parte. Actualiza antes de continuar.", "conflict")
         if action == "delete":
+            if expected != formatter(entry):
+                return _reply_error("La línea ha cambiado. Actualiza antes de eliminarla.", "conflict")
             entry.unlink()
+            report._touch_content()
             return {"ok": True}
         vals, error = _validated_row(data, MATERIAL_TEXT if kind == "material" else DELIVERY_TEXT, kind)
         if error: return _reply_error(error)
@@ -466,26 +415,37 @@ class EmployeeWorkReportPortal(http.Controller):
                 return _reply_error("El SKU del material es obligatorio.")
             if kind == "delivery" and "number" in vals and not vals["number"]:
                 return _reply_error("El número de albarán es obligatorio.")
+            current = formatter(entry)
+            if not isinstance(expected, dict) or not set(data).issubset(expected):
+                return _reply_error("Actualiza la línea antes de editarla.", "conflict")
+            vals = {k: v for k, v in vals.items() if data[k] != expected[k]}
+            if any(current[k] not in (expected[k], v if v is not False else "") for k, v in vals.items()):
+                return _reply_error("Otro operario ha editado esta línea. Actualiza antes de continuar.", "conflict")
             entry.write(vals)
+        report._touch_content()
         return {"ok": True, "line": formatter(entry)}
 
     @http.route("/hr_employee_portal/work_report/signature", type="json", auth="public")
-    def signature(self, report_id=None, kind=None, image=None, signer=None, clear=False):
+    def signature(self, report_id=None, kind=None, image=None, signer=None, clear=False, reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err: return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err: return err
         if type(clear) is not bool or kind not in ("customer", "operator"):
             return _reply_error("Firma no válida.")
         if not clear and not _valid_signature(image):
             return _reply_error("La firma debe ser una imagen PNG válida.")
         if kind == "customer":
+            if expected != _image(report.customer_signature):
+                return _reply_error("La firma del cliente ha cambiado. Actualiza antes de continuar.", "conflict")
             if not isinstance(signer, str) or len(signer) > 160:
                 return _reply_error("Indica el nombre de quien firma por el cliente.")
             report.write({"customer_signer": signer.strip() or False,
                           "customer_signature": False if clear else image})
         else:
             row = report.signature_ids.filtered(lambda item: item.employee_id == employee)[:1]
+            if expected != (_image(row.signature) if row else ""):
+                return _reply_error("Tu firma ha cambiado en otro dispositivo. Actualiza antes de continuar.", "conflict")
             vals = {"signature": False if clear else image,
                     "signed_at": False if clear else fields.Datetime.now()}
             if row:
@@ -493,6 +453,7 @@ class EmployeeWorkReportPortal(http.Controller):
             elif not clear:
                 vals.update({"report_id": report.id, "employee_id": employee.id})
                 request.env["employee.work.report.signature"].sudo().create(vals)
+        report._touch_content()
         return {"ok": True, "report": _report_data(report)}
 
     @http.route("/hr_employee_portal/work_report/material/add", type="json", auth="public")
@@ -559,7 +520,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if err: return err
         report, err = self._editable_report(employee, report_id)
         if err: return err
-        return {"ok": True, "csrf_token": request.csrf_token()}
+        return {"ok": True, "csrf_token": request.csrf_token(), "reset_version": report.reset_version}
 
     @staticmethod
     def _media_http_response(result, status=200):
@@ -619,8 +580,9 @@ class EmployeeWorkReportPortal(http.Controller):
             # Bloquear solo mientras se comprueba la cuota definitiva y se
             # crea la fila: dos operarios pueden subir archivos en paralelo
             # sin dejar la tarea de cierre nocturno bloqueada minutos.
-            request.env.cr.execute("SELECT id FROM employee_work_report WHERE id=%s FOR UPDATE", (report.id,))
-            report.invalidate_recordset(["state", "deadline_at", "media_ids"])
+            if (not report._lock_for_edit() or employee not in report.participant_ids
+                    or str(report.reset_version) != kwargs.get("reset_version")):
+                raise ValueError("El parte se ha restablecido o desasignado durante la subida.")
             if not report._portal_editable():
                 raise ValueError("La hora de cierre ha llegado durante la subida.")
             existing = media_model.search([("report_id", "=", report.id)])
@@ -631,6 +593,7 @@ class EmployeeWorkReportPortal(http.Controller):
                 "size_bytes": size, "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
                 "temp_key": key, "uploaded_by_id": employee.id,
             })
+            report._touch_content()
             return self._media_http_response({"ok": True, "media": {
                 "id": created.id, "name": created.name, "size": created.size_bytes,
                 "mimetype": created.mimetype, "state": created.state,
@@ -643,10 +606,10 @@ class EmployeeWorkReportPortal(http.Controller):
             raise
 
     @http.route("/hr_employee_portal/work_report/media/delete", type="json", auth="public")
-    def media_delete(self, report_id=None, media_id=None):
+    def media_delete(self, report_id=None, media_id=None, reset_version=None, expected=None):
         employee, err = self._employee_or_error()
         if err: return err
-        report, err = self._editable_report(employee, report_id)
+        report, err = self._editable_report(employee, report_id, lock=True, reset_version=reset_version)
         if err: return err
         if type(media_id) is not int or media_id <= 0:
             return _reply_error("Archivo no válido.")
@@ -656,6 +619,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if row.state not in ("pending", "error"):
             return _reply_error("El archivo ya no se puede eliminar desde el portal.")
         row.unlink()
+        report._touch_content()
         return {"ok": True}
 
     @http.route("/hr_employee_portal/work_report/media/view/<int:report_id>/<int:media_id>",
