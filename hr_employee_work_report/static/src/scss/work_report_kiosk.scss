@@ -296,3 +296,19 @@
     text-decoration: underline; font-size: .85rem;
 }
 .o_ep_share_panel button:disabled { opacity: .55; }
+
+.o_ep_report_screen .o_ep_daily {
+    margin: 20px 0;
+    padding: 16px;
+    text-align: left;
+    border: 1px solid #d5dce2;
+    border-top: 4px solid #f9cd56;
+    border-radius: 12px;
+    overflow-wrap: anywhere;
+    h3 { font-weight: 700; font-size: 19px; }
+    .o_ep_daily_row { border-top: 1px solid #ddd; padding: 9px 0; }
+    fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    label { font-size: 14px; }
+    input { min-width: 0; width: 100%; }
+    a { display: block; text-align: center; text-decoration: none; }
+}

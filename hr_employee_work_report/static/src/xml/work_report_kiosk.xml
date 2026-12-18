@@ -10,21 +10,51 @@
                     <h2 class="o_ep_title">Partes de trabajo</h2>
                     <p class="o_ep_hint">Consulta y edita los trabajos asignados para hoy.</p>
                     <t t-if="workReport.reports.length">
-                        <div class="o_ep_group_heading">Editar parte de trabajo</div>
+                        <div class="o_ep_group_heading">Visitas de hoy · <t t-esc="workReport.reports.filter(r => r.visit_complete).length"/> de <t t-esc="workReport.reports.length"/> completadas</div>
                         <t t-foreach="workReport.reports" t-as="report" t-key="report.id">
                             <button type="button" class="o_ep_report_item" t-on-click="() => this.reportEdit(report.id)">
                                 <span class="o_ep_report_item_main">
                                     <strong t-esc="report.pv"/>
                                     <small t-esc="report.customer"/>
                                     <small t-esc="report.task_name"/>
+                                    <small t-if="report.published">PDF publicado en General</small>
+                                    <small t-elif="report.prepared">PDF preparado para General</small>
+                                    <small t-elif="report.editor_missing &amp;&amp; report.visit_complete">Falta registrar una edición del colectivo</small>
                                     <small t-esc="report.report_type === 'collective' ? 'Colectivo · ' + report.participants.length + ' operarios' : 'Individual'"/>
                                 </span>
-                                <span class="o_ep_report_item_right"><span class="o_ep_pill" t-esc="report.questionnaire_completed ? 'Borrador' : 'Por cumplimentar'"/>
+                                <span class="o_ep_report_item_right"><span class="o_ep_pill" t-esc="report.visit_complete ? 'Completado' : 'Por cumplimentar'"/>
                                     <i class="fa fa-chevron-right" aria-hidden="true"/></span>
                             </button>
                         </t>
                     </t>
                     <t t-else=""><p class="o_ep_empty">No tienes ningún parte de trabajo asignado para hoy.</p></t>
+                    <section class="o_ep_daily" t-if="workReport.daily">
+                        <h3>Parte diario del instalador</h3>
+                        <strong><t t-esc="workReport.daily.installer"/> · <t t-esc="workReport.daily.date"/></strong>
+                        <p>Compañeros: <t t-esc="workReport.daily.coworkers || 'Sin compañeros'"/><br/>
+                           Vehículo: <t t-esc="workReport.daily.vehicles || 'Sin vehículo'"/></p>
+                        <div class="o_ep_daily_row" t-foreach="workReport.daily.rows" t-as="visit" t-key="visit_index">
+                            <strong><t t-esc="visit.start"/> – <t t-esc="visit.end"/> · <t t-esc="visit.pv"/></strong>
+                            <div t-esc="visit.location"/>
+                        </div>
+                        <p class="o_ep_hint">Pausas opcionales de tu jornada. No se descuentan de los horarios de cada PV.</p>
+                        <fieldset t-att-disabled="workReport.loading || workReport.daily.delivery_state !== 'draft'" t-on-input="() => this.workReport.pausesDirty = true">
+                            <label>Inicio almuerzo<input class="o_ep_input" type="time" t-model="workReport.pauses.break_start"/></label>
+                            <label>Fin almuerzo<input class="o_ep_input" type="time" t-model="workReport.pauses.break_end"/></label>
+                            <label>Inicio comida<input class="o_ep_input" type="time" t-model="workReport.pauses.lunch_start"/></label>
+                            <label>Fin comida<input class="o_ep_input" type="time" t-model="workReport.pauses.lunch_end"/></label>
+                        </fieldset>
+                        <div t-if="workReport.daily.delivery_state === 'draft'">
+                            <p class="o_ep_hint">Al finalizar se publicarán automáticamente en General el diario y los partes de visita pendientes. El primer participante que finaliza fija el PDF colectivo y su autor. Los cambios posteriores no se vuelven a publicar.</p>
+                            <p class="o_ep_hint" t-if="workReport.daily.previously_sent">La jornada ha cambiado. Se publicará una versión actualizada del diario.</p>
+                            <button type="button" class="o_ep_primary" t-on-click="reportFinishDay" t-att-disabled="workReport.loading"><t t-esc="workReport.loading ? 'Preparando PDF…' : 'Finalizar parte diario'"/></button>
+                        </div>
+                        <p role="status" t-elif="workReport.daily.delivery_state === 'sent'">Partes publicados en General. Los cambios posteriores en las visitas no se reenvían.</p>
+                        <p role="status" t-elif="workReport.daily.delivery_state === 'error'" class="o_ep_error">No se ha podido publicar en General. Se reintentará automáticamente. Si persiste, avisa a Administración.</p>
+                        <p role="status" t-else="">Jornada finalizada. Publicación en General pendiente.</p>
+                        <a t-if="!workReport.pausesDirty" class="o_ep_text_button" target="_blank" rel="noopener noreferrer"
+                           t-att-href="'/hr_employee_portal/work_report/daily/' + workReport.daily.id + '/pdf'">Ver parte diario en PDF</a>
+                    </section>
                     <p class="o_ep_error" role="alert" t-if="workReport.error"><t t-esc="workReport.error"/></p>
                     <button class="o_ep_text_button" type="button" t-on-click="kioskReturn">Volver al menú</button>
                 </section>

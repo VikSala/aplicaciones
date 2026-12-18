@@ -1,0 +1,12 @@
+<odoo noupdate="1">
+    <record id="cron_publish_daily" model="ir.cron">
+        <field name="name">ÓPTIMA: publicar partes finalizados en General</field>
+        <field name="model_id" ref="model_employee_work_report_dispatch"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_publish_daily()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="active" eval="True"/>
+    </record>
+</odoo>

@@ -5,3 +5,5 @@ from . import media
 from . import portal_action
 
 from . import assignment
+from . import daily
+from . import discuss

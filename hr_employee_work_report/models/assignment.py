@@ -1,6 +1,5 @@
 """Planificación por empleado; el parte diario es una instantánea independiente."""
 import logging
-from datetime import timedelta
 
 from odoo import api, fields, models, _
 from odoo.exceptions import RedirectWarning, UserError
@@ -17,8 +16,8 @@ class WorkReportAssignment(models.Model):
 
     employee_id = fields.Many2one('hr.employee', required=True, ondelete='cascade', index=True)
     task_id = fields.Many2one('project.task', required=True, ondelete='cascade', index=True)
-    start_date = fields.Date(required=True)
-    _sql_constraints = [('employee_unique', 'unique(employee_id)', 'Solo una planificación vigente por operario.')]
+    start_date = fields.Date(required=True, index=True)
+    _sql_constraints = [('visit_unique', 'unique(task_id, employee_id)', 'Asignación duplicada para esta tarea.')]
 
     @api.model
     def _serialize(self):
@@ -26,34 +25,25 @@ class WorkReportAssignment(models.Model):
         self.env.invalidate_all()
 
     @api.model
-    def _today_report(self, employee):
-        return self.env['employee.work.report'].sudo().search([
-            ('participant_ids', 'in', employee.ids), ('work_date', '=', current_work_date()),
-        ], order='id desc', limit=1)
-
-    @api.model
     def _schedule(self, task, employees):
         plan = self.sudo()
-        today = current_work_date()
-        for employee in employees.sorted('id'):
-            current = self._today_report(employee)
-            start = today
-            if (current and (current.task_id != task or not current._portal_editable())
-                    or fields.Datetime.now() >= close_deadline_utc(today, configured_close_time(self.env))):
-                start += timedelta(days=1)
-            existing = plan.search([('employee_id', '=', employee.id)], limit=1)
-            vals = {'task_id': task.id, 'start_date': start}
-            if existing:
-                existing.write(vals)
-            else:
-                plan.create(dict(vals, employee_id=employee.id))
+        existing = plan.search([('task_id', '=', task.id)])
+        if not task.work_report_date:
+            existing.unlink()
+            return
+        existing.filtered(lambda row: row.employee_id not in employees).unlink()
+        kept = existing.exists()
+        if kept:
+            kept.write({'start_date': task.work_report_date})
+        for employee in (employees - kept.employee_id).sorted('id'):
+            plan.create({'employee_id': employee.id, 'task_id': task.id, 'start_date': task.work_report_date})
 
     @api.model
     def _activate(self, tasks=None):
         today = current_work_date()
         if fields.Datetime.now() >= close_deadline_utc(today, configured_close_time(self.env)):
             return
-        domain = [('start_date', '<=', today)]
+        domain = [('start_date', '=', today), ('task_id.work_report_date', '=', today)]
         if tasks is not None:
             domain.append(('task_id', 'in', tasks.ids))
         plans = self.sudo().search(domain)
@@ -66,13 +56,15 @@ class WorkReportAssignment(models.Model):
                 continue
             eligible = task._work_report_employees(task.user_ids)
             employees = plans.filtered(lambda p: p.task_id == task).mapped('employee_id') & eligible
-            employees = employees.filtered(lambda emp: not self._today_report(emp))
             if not employees:
                 continue
-            # No duplicar partes existentes del mismo trabajo; reutilizar el borrador.
-            report = reports.search([('task_id', '=', task.id), ('work_date', '=', today),
-                                     ('state', '=', 'draft')], order='id', limit=1)
-            if report and report._lock_for_edit() and report._portal_editable():
+            report = reports.search([('task_id', '=', task.id), ('work_date', '=', today)],
+                                    order='id', limit=1)
+            if report:
+                if not (employees - report.participant_ids):
+                    continue
+                if not report._lock_for_edit() or not report._portal_editable():
+                    continue
                 participants = report.participant_ids | employees
                 report.write({'participant_ids': [(6, 0, participants.ids)],
                               'report_type': 'collective' if len(participants) > 1 else 'individual',
@@ -86,54 +78,22 @@ class WorkReportAssignment(models.Model):
     @api.model
     def _cron_activate_scheduled_reports(self):
         self._serialize()
-        self._bootstrap_existing_assignments()
-        for task in self.sudo().search([]).mapped('task_id').sorted('id'):
+        for task in self.sudo().search([('start_date', '=', current_work_date())]).task_id.sorted('id'):
             try:
                 with self.env.cr.savepoint():
                     self._activate(task)
             except Exception:
                 _logger.exception('Error activando partes de tarea %s', task.id)
-
-
-    @api.model
-    def _bootstrap_existing_assignments(self):
-        """Una sola vez al actualizar: nunca adivinar entre tareas ambiguas."""
-        params = self.env['ir.config_parameter'].sudo()
-        key = 'hr_employee_work_report.assignment_bootstrap_v1'
-        if params.get_param(key):
-            return
-        tasks = self.env['project.task'].sudo().search([
-            ('active', '=', True), ('project_id', '!=', False), ('user_ids', '!=', False),
-            ('state', 'not in', ['1_done', '1_canceled']),
-        ])
-        candidates = {}
-        existing_ids = set(self.sudo().search([]).mapped('employee_id').ids)
-        for task in tasks:
-            if not task._work_report_order():
-                continue
-            try:
-                employees = task._work_report_employees(task.user_ids)
-            except UserError:
-                _logger.warning('Asignación ambigua de empleados en tarea %s; revisar manualmente.', task.id)
-                continue
-            for employee in employees:
-                if employee.id not in existing_ids:
-                    candidates.setdefault(employee.id, []).append(task)
-        for employee_id, possible in candidates.items():
-            employee = self.env['hr.employee'].sudo().browse(employee_id)
-            current = self._today_report(employee)
-            task = next((t for t in possible if current and current.task_id == t), None)
-            if task is None and len(possible) == 1:
-                task = possible[0]
-            if task is not None:
-                self._schedule(task, employee)
-            else:
-                _logger.warning('Operario %s con varias tareas previas: gestionar asignación manualmente.', employee_id)
-        params.set_param(key, '1')
+        self.env['employee.work.report'].sudo().search([
+            ('work_date', '=', current_work_date()), ('questionnaire_completed', '=', True)
+        ])._sync_daily()
 
 
 class ProjectTask(models.Model):
     _inherit = 'project.task'
+
+    work_report_date = fields.Date('Fecha de visita', index=True, copy=False,
+        help='Indique el día en que los operarios deben cumplimentar el parte. Sin fecha no se programa la visita.')
 
     def _work_report_task_eligible(self):
         self.ensure_one()
@@ -166,9 +126,9 @@ class ProjectTask(models.Model):
                 raise UserError(_('El usuario %s tiene varias fichas de empleado habilitadas en esta compañía.') % user.display_name)
         return eligible
 
-    def _work_report_removals(self, desired_users):
+    def _work_report_removals(self, desired_users, day):
         self.ensure_one()
-        removed = self.user_ids - desired_users
+        removed = self.user_ids if self.work_report_date == current_work_date() and day != self.work_report_date else self.user_ids - desired_users
         if not removed:
             return self.env['employee.work.report'].sudo().browse(), self.env['hr.employee'].sudo().browse()
         return self._work_report_removals_from_users(removed)
@@ -195,13 +155,13 @@ class ProjectTask(models.Model):
         plans._serialize()
         tasks = super().create(vals_list)
         for task in tasks:
-            if task._work_report_task_eligible() and task._work_report_order():
+            if task.work_report_date and task._work_report_task_eligible() and task._work_report_order():
                 plans._schedule(task, task._work_report_employees(task.user_ids))
         plans._activate(tasks)
         return tasks
 
     def write(self, vals):
-        if not {'user_ids', 'sale_line_id', 'sale_order_id', 'project_id', 'active', 'state'}.intersection(vals):
+        if not {'work_report_date', 'user_ids', 'sale_line_id', 'sale_order_id', 'project_id', 'active', 'state'}.intersection(vals):
             return super().write(vals)
         return self._write_work_report_assignment(vals)
 
@@ -213,13 +173,13 @@ class ProjectTask(models.Model):
     def _write_work_report_assignment_locked(self, vals, confirmed):
         plans = self.env['employee.work.report.assignment']
         plans._serialize()
-        old = {task.id: task.user_ids for task in self}
-        previously_eligible = {task.id: bool(task._work_report_task_eligible() and task._work_report_order()) for task in self}
+        old = {task.id: (task.user_ids, task.work_report_date) for task in self}
         result = super().write(vals)
         for task in self.sorted('id'):
             desired = task.user_ids
-            # La comprobación necesita los asignados ANTERIORES al write.
-            removed_users = old[task.id] - desired
+            previous_users, previous_day = old[task.id]
+            moved = previous_day == current_work_date() and previous_day != task.work_report_date
+            removed_users = previous_users if moved else previous_users - desired
             if removed_users:
                 reports, employees = task._work_report_removals_from_users(removed_users)
                 edited = reports.filtered(lambda r: r._has_content())
@@ -228,13 +188,14 @@ class ProjectTask(models.Model):
                         raise UserError(_('Hay partes editados. Modifica las asignaciones de cada tarea individualmente.'))
                     action = self.env.ref('hr_employee_work_report.action_work_report_assignment_confirm')
                     raise RedirectWarning(
-                        _('Hay partes ya editados. Si continúa, se perderá el parte individual o las firmas de los operarios retirados del colectivo. Los datos compartidos del colectivo se conservan. Los cambios del formulario aún no se han guardado.'),
+                        _('Hay partes ya editados. Al mover la visita de hoy o retirar al último operario se eliminará el borrador completo. Si quedan participantes, solo se retirarán las firmas y el acceso de quienes salgan. Los cambios del formulario aún no se han guardado.'),
                         action.id, _('Revisar y confirmar'),
-                        {'default_task_id': task.id, 'default_user_ids': [(6, 0, desired.ids)]})
+                        {'default_task_id': task.id, 'default_work_report_date': fields.Date.to_string(task.work_report_date) if task.work_report_date else False, 'default_user_ids': [(6, 0, desired.ids)]})
                 task._work_report_apply_removals(reports, employees)
             if task._work_report_task_eligible() and task._work_report_order():
-                candidates = desired if not previously_eligible[task.id] else desired - old[task.id]
-                plans._schedule(task, task._work_report_employees(candidates))
+                plans._schedule(task, task._work_report_employees(desired) if task.work_report_date else self.env['hr.employee'])
+            elif 'work_report_date' in vals:
+                plans.sudo().search([('task_id', '=', task.id)]).unlink()
         plans._activate(self)
         return result
 
@@ -254,7 +215,7 @@ class ProjectTask(models.Model):
         self.ensure_one()
         self.check_access('write')
         action = self.env.ref('hr_employee_work_report.action_work_report_assignment_confirm').read()[0]
-        action['context'] = dict(self.env.context, default_task_id=self.id,
+        action['context'] = dict(self.env.context, default_task_id=self.id, default_work_report_date=self.work_report_date,
                                  default_user_ids=[(6, 0, self.user_ids.ids)])
         return action
 
@@ -265,6 +226,8 @@ class WorkReportAssignmentConfirm(models.TransientModel):
 
     task_id = fields.Many2one('project.task', required=True, readonly=True)
     user_ids = fields.Many2many('res.users', string='Personas asignadas')
+    work_report_date = fields.Date('Fecha de visita')
+    original_date = fields.Date(readonly=True)
     warning = fields.Text(compute='_compute_warning')
     accept_loss = fields.Boolean(string='Acepto la pérdida de información indicada')
     original_users = fields.Char(readonly=True)
@@ -275,26 +238,19 @@ class WorkReportAssignmentConfirm(models.TransientModel):
         task = self.env['project.task'].browse(vals.get('task_id')).exists()
         if task:
             task.check_access('write')
+            vals.setdefault('work_report_date', task.work_report_date)
+            vals['original_date'] = task.work_report_date
             vals['original_users'] = ','.join(map(str, sorted(task.user_ids.ids)))
         return vals
 
-    @api.depends('task_id', 'user_ids')
+    @api.depends('task_id', 'user_ids', 'work_report_date')
     def _compute_warning(self):
         for wizard in self:
-            if not wizard.task_id:
-                wizard.warning = False
-                continue
-            wizard.task_id.check_access('write')
-            removed = wizard.task_id.user_ids - wizard.user_ids
-            employees = wizard.task_id.env['hr.employee'].sudo().with_context(active_test=False).search([
-                ('user_id', 'in', removed.ids),
-                ('company_id', '=', (wizard.task_id.company_id or wizard.task_id.project_id.company_id or wizard.env.company).id),
-            ])
-            reports = wizard.env['employee.work.report'].sudo().search([
-                ('task_id', '=', wizard.task_id.id), ('work_date', '=', current_work_date()),
-                ('state', '=', 'draft'), ('participant_ids', 'in', employees.ids),
-            ]).filtered(lambda r: r._portal_editable() and r._has_content())
-            wizard.warning = wizard._describe_loss(reports, employees)
+            wizard.warning = False
+            if wizard.task_id:
+                wizard.task_id.check_access('write')
+                reports, employees = wizard.task_id._work_report_removals(wizard.user_ids, wizard.work_report_date)
+                wizard.warning = wizard._describe_loss(reports.filtered(lambda r: r._has_content()), employees)
 
     def _describe_loss(self, reports, employees):
         return '\n'.join('%s (%s): %s' % (r.name, r.work_date,
@@ -308,17 +264,12 @@ class WorkReportAssignmentConfirm(models.TransientModel):
         task.check_access('write')
         plans = self.env['employee.work.report.assignment']
         plans._serialize()
-        if (self.original_users or '') != ','.join(map(str, sorted(task.user_ids.ids))):
+        if self.original_date != task.work_report_date or (self.original_users or '') != ','.join(map(str, sorted(task.user_ids.ids))):
             raise UserError(_('Otra persona ha cambiado la asignación. Cierre y vuelva a abrir el asistente.'))
-        reports, employees = task._work_report_removals(self.user_ids)
+        reports, employees = task._work_report_removals(self.user_ids, self.work_report_date)
         warning = self._describe_loss(reports.filtered(lambda r: r._has_content()), employees)
         if warning and not self.accept_loss:
             raise UserError(_('Hay información editada. Marque la casilla de aceptación para continuar:\n%s') % warning)
-        task._write_work_report_assignment({'user_ids': [(6, 0, self.user_ids.ids)]}, confirmed=True)
-        # También permite inicializar asignaciones preexistentes sin reescribirlas.
-        if task._work_report_task_eligible() and task._work_report_order():
-            eligible = task._work_report_employees(task.user_ids)
-            existing = plans.sudo().search([('employee_id', 'in', eligible.ids)])
-            plans._schedule(task, eligible - existing.mapped('employee_id'))
-            plans._activate(task)
+        task._write_work_report_assignment({'user_ids': [(6, 0, self.user_ids.ids)],
+                                            'work_report_date': self.work_report_date}, confirmed=True)
         return {'type': 'ir.actions.act_window_close'}

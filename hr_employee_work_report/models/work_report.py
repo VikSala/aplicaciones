@@ -317,9 +317,13 @@ class EmployeeWorkReport(models.Model):
         self.invalidate_recordset()
         return exists
 
-    def _touch_content(self):
-        for report in self:
-            report.write({"has_user_changes": True, "revision": report.revision + 1})
+    def _touch_content(self, employee):
+        """Solo se llama tras una modificación autenticada mediante PIN."""
+        self.ensure_one()
+        if employee not in self.participant_ids:
+            raise ValidationError(_("El empleado ya no participa en el parte."))
+        self.write({"has_user_changes": True, "revision": self.revision + 1,
+                    "last_editor_id": employee.id})
 
     def _has_content(self):
         self.ensure_one()
@@ -332,11 +336,12 @@ class EmployeeWorkReport(models.Model):
             self._hours_from_intervals()
             self.write({"questionnaire_completed": True, "revision": self.revision + 1})
 
-    def _reset_content(self):
+    def _reset_content(self, employee=None):
         self.ensure_one()
         self.media_ids.unlink()
         self.write({**{key: [(5, 0, 0)] if self._fields[key].type == "one2many" else False
                        for key in REPORT_CONTENT_FIELDS if key != "media_ids"},
+                    "last_editor_id": employee.id if employee else False,
                     "questionnaire_completed": False,
                     "reset_version": self.reset_version + 1,
                     "revision": self.revision + 1, "has_user_changes": True})

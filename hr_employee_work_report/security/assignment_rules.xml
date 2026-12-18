@@ -4,4 +4,10 @@
         <field name="model_id" ref="model_employee_work_report_assignment"/>
         <field name="domain_force">[('employee_id.company_id', 'in', company_ids)]</field>
     </record>
+    <record id="daily_company" model="ir.rule"><field name="name">Partes diarios por compañía</field><field name="model_id" ref="model_employee_work_report_daily"/><field name="domain_force">[('employee_id.company_id', 'in', company_ids)]</field></record>
+    <record id="dispatch_company" model="ir.rule">
+        <field name="name">Envíos de partes por compañía</field>
+        <field name="model_id" ref="model_employee_work_report_dispatch"/>
+        <field name="domain_force">[('author_id.company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>

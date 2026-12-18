@@ -1,0 +1,69 @@
+<odoo>
+    <record id="daily_list" model="ir.ui.view">
+        <field name="name">employee.work.report.daily.list</field>
+        <field name="model">employee.work.report.daily</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="work_date"/><field name="employee_id"/>
+                <field name="break_start"/><field name="break_end"/>
+                <field name="lunch_start"/><field name="lunch_end"/>
+                <field name="delivery_state" widget="badge" decoration-success="delivery_state == 'sent'" decoration-danger="delivery_state == 'error'"/>
+                <field name="channel_sent_at" optional="show"/>
+                <field name="delivery_error" optional="show"/>
+                <button name="action_print_daily" type="object" string="Imprimir parte diario" icon="fa-print"/>
+            </list>
+        </field>
+    </record>
+    <record id="cron_daily_pdf" model="ir.cron">
+        <field name="name">ÓPTIMA: PDF diario de instaladores</field>
+        <field name="model_id" ref="model_employee_work_report_daily"/>
+        <field name="state">code</field>
+        <field name="code">model._archive_pending()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="user_id" ref="base.user_root"/>
+    </record>
+    <record id="action_daily_pdf" model="ir.actions.report">
+        <field name="name">Parte diario del instalador</field>
+        <field name="model">employee.work.report.daily</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">hr_employee_work_report.daily_document</field>
+        <field name="paperformat_id" ref="paperformat_employee_work_report"/>
+    </record>
+    <template id="daily_document">
+        <t t-call="web.html_container">
+            <style>
+                .daily-sheet {font:12px Arial,sans-serif;color:#111}
+                .daily-sheet table {border-collapse:collapse;table-layout:fixed;width:100%;margin-bottom:8mm}
+                .daily-sheet th,.daily-sheet td {border:1px solid #222;padding:5px;word-wrap:break-word;vertical-align:middle}
+                .daily-sheet tr {page-break-inside:avoid}
+                .daily-sheet thead {display:table-header-group}
+                .daily-sheet .visit td {height:12mm}
+            </style>
+            <t t-foreach="docs" t-as="doc">
+                <div class="page daily-sheet" t-if="doc.ready">
+                    <t t-set="s" t-value="doc.summary"/>
+                    <img t-att-src="doc._logo()" style="width:48mm;margin:6mm 0 7mm 10mm"/>
+                    <table>
+                        <tr><th colspan="3" style="text-align:center;font-size:15px">PARTE DE TRABAJO DIARIO DEL INSTALADOR</th></tr>
+                        <tr><td colspan="2"><b>INSTALADOR: </b><span t-out="s['installer']"/></td><td><b>FECHA: </b><span t-out="s['date']"/></td></tr>
+                        <tr><td colspan="2"><b>COMPAÑEROS: </b><span t-out="s['coworkers']"/></td><td><b>VEHÍCULO: </b><span t-out="s['vehicles']"/></td></tr>
+                    </table>
+                    <table>
+                        <thead><tr><th style="width:11%">INICIO</th><th style="width:11%">FIN</th><th style="width:24%">P. VENTA</th><th>UBICACIÓN</th></tr></thead>
+                        <tbody>
+                            <tr class="visit" t-foreach="s['rows']" t-as="row">
+                                <td t-out="row['start']"/><td t-out="row['end']"/><td t-out="row['pv']"/><td t-out="row['location']"/>
+                            </tr>
+                            <tr class="visit" t-foreach="range(max(0, 11 - len(s['rows'])))" t-as="blank"><td/><td/><td/><td/></tr>
+                        </tbody>
+                    </table>
+                    <table style="width:46%;page-break-inside:avoid">
+                        <tr><td style="width:24%" t-out="doc.break_start or ''"/><td style="width:24%" t-out="doc.break_end or ''"/><th>ALMUERZO</th></tr>
+                        <tr><td t-out="doc.lunch_start or ''"/><td t-out="doc.lunch_end or ''"/><th>COMIDA</th></tr>
+                    </table>
+                </div>
+            </t>
+        </t>
+    </template>
+</odoo>

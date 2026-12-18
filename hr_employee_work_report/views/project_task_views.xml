@@ -7,6 +7,7 @@
         <field name="arch" type="xml">
             <xpath expr="//notebook" position="inside">
                 <page string="Partes de trabajo ÓPTIMA" groups="hr_attendance.group_hr_attendance_manager,project.group_project_manager">
+                    <button name="action_daily_reports" type="object" string="Partes diarios de los instaladores" class="btn-secondary"/>
                     <field name="employee_work_report_ids" readonly="1">
                         <list string="Partes de trabajo" create="0" delete="0">
                             <field name="name"/>

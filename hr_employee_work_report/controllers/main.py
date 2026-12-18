@@ -8,10 +8,11 @@ import json
 import os
 import secrets
 from pathlib import Path
+from psycopg2 import OperationalError
 from werkzeug.wsgi import wrap_file
 from odoo.http import Response
 from odoo import fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 
 from odoo import http
 from odoo.http import request
@@ -68,6 +69,10 @@ def _report_data(report, include_images=True):
         "id": report.id,
         "revision": report.revision, "reset_version": report.reset_version,
         "questionnaire_completed": report.questionnaire_completed,
+        "visit_complete": report._daily_complete(),
+        "published": bool(report.channel_sent_at),
+        "prepared": bool(report.channel_prepared_at),
+        "editor_missing": report.report_type == "collective" and not report.channel_prepared_at and (not report.last_editor_id or report.last_editor_id not in report.participant_ids),
         "name": report.name,
         "pv": report.order_id.name,
         "order_id": report.order_id.id,
@@ -147,13 +152,71 @@ class EmployeeWorkReportPortal(http.Controller):
         employee, err = self._employee_or_error()
         if err:
             return err
+        return self._today_list(employee)
+
+    @staticmethod
+    def _today_list(employee):
+        today = current_work_date()
         reports = request.env["employee.work.report"].sudo().search([
-            ("participant_ids", "in", [employee.id]),
-            ("work_date", "=", current_work_date()),
+            ("participant_ids", "in", [employee.id]), ("work_date", "=", today),
             ("state", "=", "draft"),
-        ], order="id desc", limit=100)
-        reports = reports.filtered(lambda row: row._portal_editable())
-        return {"ok": True, "reports": [_report_data(report, include_images=False) for report in reports]}
+        ], order="id").filtered(lambda row: row._portal_editable())
+        daily = request.env["employee.work.report.daily"].sudo()._find(employee, today)
+        rows = [_report_data(report, include_images=False) for report in reports]
+        return {"ok": True, "reports": rows,
+                "daily": daily._portal_data() if rows and all(r["visit_complete"] for r in rows) else False}
+
+    @http.route("/hr_employee_portal/work_report/daily/pauses", type="json", auth="public")
+    def daily_pauses(self, daily_id=None, version=None, pauses=None):
+        employee, err = self._employee_or_error()
+        if err:
+            return err
+        daily = request.env["employee.work.report.daily"].sudo()._find(employee, current_work_date())
+        if not daily or daily.id != daily_id or not daily.ready or daily.version != version:
+            return _reply_error("El parte diario ha cambiado. Vuelve a abrir la lista.", "conflict")
+        if daily.delivery_state != "draft" or not self._today_list(employee)["daily"]:
+            return _reply_error("El parte diario ya no es editable.", "expired")
+        try:
+            daily._save_breaks(pauses)
+        except ValidationError as exc:
+            return _reply_error(str(exc))
+        return {"ok": True, "daily": daily._portal_data()}
+
+    @http.route("/hr_employee_portal/work_report/daily/finish", type="json", auth="public")
+    def daily_finish(self, daily_id=None, version=None, pauses=None):
+        employee, err = self._employee_or_error()
+        if err:
+            return err
+        daily = request.env["employee.work.report.daily"].sudo()._find(employee, current_work_date())
+        if not daily or type(daily_id) is not int or daily.id != daily_id:
+            return _reply_error("Este parte diario no te corresponde.", "forbidden")
+        try:
+            with request.env.cr.savepoint():
+                daily._finish_for_portal(employee, version, pauses)
+        except OperationalError:
+            raise  # Mantener el reintento transaccional de Odoo.
+        except UserError as exc:
+            return _reply_error(str(exc))
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Error al preparar los PDF del diario %s", daily.id)
+            return _reply_error("No se pudieron preparar los PDF. Revisa las pausas e intenta finalizar de nuevo.")
+        return {"ok": True, "daily": daily._portal_data()}
+
+    @http.route("/hr_employee_portal/work_report/daily/<int:daily_id>/pdf", type="http",
+                auth="public", methods=["GET"])
+    def daily_pdf(self, daily_id):
+        employee, err = self._employee_or_error()
+        if err:
+            return request.not_found()
+        daily = request.env["employee.work.report.daily"].sudo()._find(employee, current_work_date())
+        if not daily or daily.id != daily_id or not daily.ready or not self._today_list(employee)["daily"]:
+            return request.not_found()
+        return request.make_response(daily._pdf_bytes(), headers=[
+            ("Content-Type", "application/pdf"), ("Cache-Control", "no-store, private"),
+            ("Content-Disposition", "inline; filename=parte-diario-%s.pdf" % daily.work_date),
+            ("X-Content-Type-Options", "nosniff"),
+        ])
 
     @http.route("/hr_employee_portal/work_report/create", type="json", auth="public")
     def create_report(self, **kwargs):
@@ -179,11 +242,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if previous:
             request.session[SESSION_KEY] = previous
         if not report_id:
-            reports = request.env["employee.work.report"].sudo().search([
-                ("participant_ids", "in", [employee.id]), ("work_date", "=", current_work_date()),
-                ("state", "=", "draft"),
-            ], order="id desc", limit=100).filtered(lambda r: r._portal_editable())
-            return {"ok": True, "reports": [_report_data(r, include_images=False) for r in reports]}
+            return self._today_list(employee)
         report, err = self._editable_report(employee, report_id)
         if err:
             return err
@@ -213,7 +272,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if err: return err
         if type(revision) is not int or revision != report.revision:
             return _reply_error("El parte ha cambiado desde la confirmación. Actualiza y vuelve a confirmar.", "conflict")
-        report._reset_content()
+        report._reset_content(employee)
         return {"ok": True, "report": _report_data(report)}
 
     @http.route("/hr_employee_portal/work_report/update", type="json", auth="public")
@@ -291,8 +350,10 @@ class EmployeeWorkReportPortal(http.Controller):
                 return _reply_error("Otro operario ha cambiado estos campos. Actualiza el parte antes de sobrescribirlos.", "conflict")
             try:
                 with request.env.cr.savepoint():
-                    report.write(vals)
-                    report._touch_content()
+                    # Un reintento sin cambios no debe apropiarse de la autoría.
+                    if any((report.vehicle_id.id if k == "vehicle_id" else report[k]) != v
+                           for k, v in vals.items()):
+                        report.write(dict(vals, last_editor_id=employee.id))
             except ValidationError as exc:
                 return _reply_error(str(exc))
         return {"ok": True, "report": _report_data(report)}
@@ -316,7 +377,7 @@ class EmployeeWorkReportPortal(http.Controller):
             "report_id": report.id, "partida": partida.strip(),
             "description": description.strip(), "sequence": max_seq + 10,
         })
-        report._touch_content()
+        report._touch_content(employee)
         return {"ok": True, "line": _line_data(line)}
 
     @http.route("/hr_employee_portal/work_report/line/update", type="json", auth="public")
@@ -344,8 +405,9 @@ class EmployeeWorkReportPortal(http.Controller):
         vals = {k: v for k, v in proposed.items() if v != expected[k]}
         if any((line[k] or "") not in (expected[k], v) for k, v in vals.items()):
             return _reply_error("Otro operario ha editado esta partida. Actualiza antes de continuar.", "conflict")
-        line.write(vals)
-        report._touch_content()
+        if any((line[k] or "") != v for k, v in vals.items()):
+            line.write(vals)
+            report._touch_content(employee)
         return {"ok": True, "line": _line_data(line)}
 
     @http.route("/hr_employee_portal/work_report/line/delete", type="json", auth="public")
@@ -366,7 +428,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if expected != _line_data(line):
             return _reply_error("La partida ha cambiado. Actualiza antes de eliminarla.", "conflict")
         line.unlink()
-        report._touch_content()
+        report._touch_content(employee)
         return {"ok": True}
 
 
@@ -397,7 +459,7 @@ class EmployeeWorkReportPortal(http.Controller):
             if expected != formatter(entry):
                 return _reply_error("La línea ha cambiado. Actualiza antes de eliminarla.", "conflict")
             entry.unlink()
-            report._touch_content()
+            report._touch_content(employee)
             return {"ok": True}
         vals, error = _validated_row(data, MATERIAL_TEXT if kind == "material" else DELIVERY_TEXT, kind)
         if error: return _reply_error(error)
@@ -421,8 +483,10 @@ class EmployeeWorkReportPortal(http.Controller):
             vals = {k: v for k, v in vals.items() if data[k] != expected[k]}
             if any(current[k] not in (expected[k], v if v is not False else "") for k, v in vals.items()):
                 return _reply_error("Otro operario ha editado esta línea. Actualiza antes de continuar.", "conflict")
+            if not any((entry[k] or False) != v for k, v in vals.items()):
+                return {"ok": True, "line": current}
             entry.write(vals)
-        report._touch_content()
+        report._touch_content(employee)
         return {"ok": True, "line": formatter(entry)}
 
     @http.route("/hr_employee_portal/work_report/signature", type="json", auth="public")
@@ -440,12 +504,16 @@ class EmployeeWorkReportPortal(http.Controller):
                 return _reply_error("La firma del cliente ha cambiado. Actualiza antes de continuar.", "conflict")
             if not isinstance(signer, str) or len(signer) > 160:
                 return _reply_error("Indica el nombre de quien firma por el cliente.")
+            if (report.customer_signer or "") == signer.strip() and expected == ("" if clear else _image(image)):
+                return {"ok": True, "report": _report_data(report)}
             report.write({"customer_signer": signer.strip() or False,
                           "customer_signature": False if clear else image})
         else:
             row = report.signature_ids.filtered(lambda item: item.employee_id == employee)[:1]
             if expected != (_image(row.signature) if row else ""):
                 return _reply_error("Tu firma ha cambiado en otro dispositivo. Actualiza antes de continuar.", "conflict")
+            if expected == ("" if clear else _image(image)):
+                return {"ok": True, "report": _report_data(report)}
             vals = {"signature": False if clear else image,
                     "signed_at": False if clear else fields.Datetime.now()}
             if row:
@@ -453,7 +521,7 @@ class EmployeeWorkReportPortal(http.Controller):
             elif not clear:
                 vals.update({"report_id": report.id, "employee_id": employee.id})
                 request.env["employee.work.report.signature"].sudo().create(vals)
-        report._touch_content()
+        report._touch_content(employee)
         return {"ok": True, "report": _report_data(report)}
 
     @http.route("/hr_employee_portal/work_report/material/add", type="json", auth="public")
@@ -593,7 +661,7 @@ class EmployeeWorkReportPortal(http.Controller):
                 "size_bytes": size, "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
                 "temp_key": key, "uploaded_by_id": employee.id,
             })
-            report._touch_content()
+            report._touch_content(employee)
             return self._media_http_response({"ok": True, "media": {
                 "id": created.id, "name": created.name, "size": created.size_bytes,
                 "mimetype": created.mimetype, "state": created.state,
@@ -619,7 +687,7 @@ class EmployeeWorkReportPortal(http.Controller):
         if row.state not in ("pending", "error"):
             return _reply_error("El archivo ya no se puede eliminar desde el portal.")
         row.unlink()
-        report._touch_content()
+        report._touch_content(employee)
         return {"ok": True}
 
     @http.route("/hr_employee_portal/work_report/media/view/<int:report_id>/<int:media_id>",

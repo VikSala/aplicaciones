@@ -28,7 +28,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
     setup() {
         super.setup(...arguments);
         this.workReport = useState({
-            loading: false, error: "", reports: [], conflict: false,
+            loading: false, error: "", reports: [], conflict: false, daily: false, pauses: {}, pausesDirty: false,
             draftId: 0, step: "work_1",
             report: null, form: { ...EMPTY_FORM }, workLines: [],
             newPartida: "", newDescription: "", saveStatus: "",
@@ -359,12 +359,47 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
         return true;
     },
 
+    reportApplyList(response, force = false) {
+        const state = this.workReport;
+        state.reports = response.reports || [];
+        const daily = response.daily || false;
+        if (force || daily.id !== state.daily?.id || daily.version !== state.daily?.version ||
+                daily.delivery_state !== state.daily?.delivery_state) {
+            if (!force && state.pausesDirty) {
+                state.error = "El parte diario ha cambiado. Revisa las pausas antes de guardarlas.";
+            }
+            if (force || !daily || daily.delivery_state !== "draft" || daily.id !== state.daily?.id || !state.pausesDirty) {
+                state.pauses = { ...daily.pauses };
+                state.pausesDirty = false;
+            }
+            state.daily = daily;
+        }
+    },
+
+    async reportFinishDay() {
+        const state = this.workReport;
+        if (state.loading || state.daily?.delivery_state !== "draft") return;
+        state.loading = true;
+        state.error = "";
+        this._reportMutationCounter = (this._reportMutationCounter || 0) + 1;
+        try {
+            const result = await this.reportRequest("daily/finish", {
+                daily_id: state.daily.id, version: state.daily.version, pauses: { ...state.pauses },
+            });
+            state.daily = result.daily;
+            state.pauses = { ...result.daily.pauses };
+            state.pausesDirty = false;
+            this.displayNotification("Parte diario finalizado");
+        } catch (error) { this.reportError(error); }
+        finally { state.loading = false; this._reportMutationCounter++; }
+    },
+
     async portalOpenReports() {
         this.workReport.error = "";
         this.workReport.loading = true;
         try {
             const response = await this.reportRequest("list");
-            this.workReport.reports = response.reports;
+            this.reportApplyList(response, true);
             this.workReport.report = null;
             this.workReport.draftId = 0;
             this.reportResetSaveState();
@@ -710,7 +745,7 @@ patch(attendanceApp.kioskAttendanceApp.prototype, {
             const response = await this.reportRequest("sync", { report_id: id, revision: this._reportSyncRevision });
             if (this.state.active_display !== screen || (id && id !== this.reportActiveId()) ||
                 mutation !== (this._reportMutationCounter || 0)) return;
-            if (!id) { this.workReport.reports = response.reports || []; return; }
+            if (!id) { this.reportApplyList(response); return; }
             if (!response.report) return;
             const reset = response.report.reset_version !== this._reportResetVersion;
             if (reset) {

@@ -48,8 +48,9 @@ class TestAssignedWorkReports(TransactionCase):
         self.addCleanup(self.close_patch.stop)
         self.addCleanup(self.report_close_patch.stop)
 
-    def _task(self, name, users):
+    def _task(self, name, users, day='today'):
         return self.env['project.task'].create({'name': name, 'project_id': self.project.id,
+            'work_report_date': current_work_date() if day == 'today' else day,
             'sale_line_id': self.order.order_line.id, 'user_ids': [(6, 0, users.ids)]})
 
     def _report(self, task, day=None):
@@ -57,7 +58,8 @@ class TestAssignedWorkReports(TransactionCase):
 
     def _wizard(self, task, users, accept=False):
         return self.env['employee.work.report.assignment.confirm'].create({
-            'task_id': task.id, 'user_ids': [(6, 0, users.ids)], 'accept_loss': accept,
+            'task_id': task.id, 'original_date': task.work_report_date, 'work_report_date': task.work_report_date,
+            'user_ids': [(6, 0, users.ids)], 'accept_loss': accept,
             'original_users': ','.join(map(str, sorted(task.user_ids.ids))),
         })
 
@@ -139,19 +141,68 @@ class TestAssignedWorkReports(TransactionCase):
             self.assertTrue(choose('', expected=str(shared.id))['ok'])
             self.assertFalse(report.vehicle_id or report.vehicle_name)
 
-    def test_move_next_day_and_daily_continuity(self):
-        task = self._task('Hoy', self.u1)
-        original = self._report(task)
-        next_task = self._task('Mañana', self.u1)
-        self.assertFalse(self._report(next_task))
-        self.assertEqual(self._report(task), original)
-        tomorrow = current_work_date() + timedelta(days=1)
-        for day in (tomorrow, tomorrow + timedelta(days=1)):
-            with patch.object(assignment_module, 'current_work_date', return_value=day), \
-                    patch.object(report_module, 'current_work_date', return_value=day):
+    def test_explicit_dates_without_recurrence(self):
+        day = current_work_date() + timedelta(days=1)
+        task = self._task('Sin fecha', self.u1, False)
+        self.assertFalse(self._report(task))
+        task.work_report_date = day
+        self.assertFalse(self._report(task))
+        for when in (day, day + timedelta(days=1)):
+            with patch.object(assignment_module, 'current_work_date', return_value=when), \
+                    patch.object(report_module, 'current_work_date', return_value=when):
                 self.plans._cron_activate_scheduled_reports()
-                self.assertEqual(len(self._report(next_task, day)), 1)
-                self.assertFalse(self._report(task, day))
+                self.assertEqual(len(self._report(task, when)), int(when == day))
+
+    def test_multiple_visits_and_personal_summary(self):
+        today = current_work_date()
+        first = self._report(self._task('Colectivo', self.u1 | self.u2))
+        other = self.order.copy()
+        other.write({'state': 'sale'})
+        second = self._report(self.env['project.task'].create({
+            'name': 'Segundo PV', 'project_id': self.project.id, 'work_report_date': today,
+            'sale_line_id': other.order_line.id, 'user_ids': [(6, 0, self.u1.ids)]}))
+        self.assertTrue(first and second)
+        self.assertNotEqual(first.order_id, second.order_id)
+        daily = self.env['employee.work.report.daily']
+        first.write({'work1_start': '08:30', 'work1_end': '11:00', 'travel1_enabled': True,
+                     'travel1_depart': '07:45', 'travel1_arrive': '08:30'})
+        first._complete_questionnaire()
+        self.assertFalse(daily._find(self.e1, today))
+        alone = daily._find(self.e2, today)
+        self.assertTrue(alone.ready)
+        self.assertEqual(alone.summary['coworkers'], self.e1.name)
+        second.write({'work1_start': '11:30', 'work1_end': '15:00'})
+        second._complete_questionnaire()
+        both = daily._find(self.e1, today)
+        self.assertEqual([r['start'] for r in both.summary['rows']], ['07:45', '11:30'])
+        self.assertEqual(both.summary['coworkers'], self.e2.name)
+        both._save_breaks(dict(break_start='11:00', break_end='11:30', lunch_start='', lunch_end=''))
+        self.assertFalse(alone.break_start)
+        with self.assertRaises(ValidationError):
+            both._save_breaks(dict(break_start='11:20', break_end='11:00', lunch_start='', lunch_end=''))
+        second._reset_content()
+        self.assertFalse(both.ready)
+        self.assertTrue(alone.ready)
+        self._wizard(second.task_id, self.env['res.users'], True).action_confirm()
+        self.assertTrue(both.ready)
+        self.assertEqual(len(both.summary['rows']), 1)
+        self.assertEqual(both.break_start, '11:00')
+        self._task('Visita adicional', self.u1)
+        self.assertFalse(both.ready)
+
+    def test_reschedule_protects_edited_visit(self):
+        task = self._task('Cambio de fecha', self.u1)
+        visit = self._report(task)
+        visit.observations = 'Conservar si se cancela'
+        tomorrow = current_work_date() + timedelta(days=1)
+        with self.assertRaises(RedirectWarning):
+            task.write({'work_report_date': tomorrow})
+        self.assertTrue(visit.exists())
+        wizard = self._wizard(task, self.u1, True)
+        wizard.work_report_date = tomorrow
+        wizard.action_confirm()
+        self.assertFalse(visit.exists())
+        self.assertEqual(task.work_report_date, tomorrow)
 
     def test_edited_unassign_requires_explicit_confirmation(self):
         task = self._task('Individual editado', self.u1)
@@ -246,3 +297,74 @@ class TestAssignedWorkReports(TransactionCase):
         lines = self.env['account.analytic.line'].search([('work_report_id', '=', report.id)])
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines.mapped('unit_amount'), [10.0, 10.0])
+
+    def test_discuss_collective_once_with_last_editor_and_two_diaries(self):
+        import base64
+        visit = self._report(self._task('Canal', self.u1 | self.u2))
+        controller = portal_module.EmployeeWorkReportPortal()
+        with patch.object(portal_module, 'request', SimpleNamespace(env=self.env)):
+            def edit(emp, details):
+                expected = portal_module._report_data(visit, include_images=False)['form']
+                with patch.object(controller, '_employee_or_error', return_value=(emp, None)):
+                    outcome = controller.update_details(report_id=visit.id, details=details,
+                                                        expected=expected, reset_version=visit.reset_version)
+                    self.assertTrue(outcome['ok'], outcome)
+            edit(self.e1, {'work1_start': '08:00', 'work1_end': '11:00'})
+            edit(self.e2, {'observations': 'Trabajo compartido'})
+            edit(self.e1, {'observations': 'Trabajo compartido'})
+        self.assertEqual(visit.last_editor_id, self.e2)
+        visit._complete_questionnaire()
+        days = self.env['employee.work.report.daily'].sudo()
+        first, second = [days._find(emp, current_work_date()) for emp in (self.e1, self.e2)]
+        pauses = dict(break_start='', break_end='', lunch_start='', lunch_end='')
+        with self.assertRaises(ValidationError):
+            first._finish_for_portal(self.e2, first.version, pauses)
+        with self.assertRaises(ValidationError):
+            first._finish_for_portal(self.e1, first.version, dict(pauses, break_end='12:00'))
+        self.assertEqual(first.delivery_state, 'draft')
+        version = first.version
+        with patch.object(type(visit), '_pdf_bytes', return_value=b'%PDF-original') as pdf, \
+                patch.object(type(first), '_pdf_bytes', return_value=b'%PDF-daily'):
+            first._finish_for_portal(self.e1, version, pauses)
+            first._finish_for_portal(self.e1, version, pauses)
+            self.assertEqual(first.delivery_state, 'pending')
+            # Una edición posterior no altera la copia del primero.
+            visit.sudo()._touch_content(self.e1)
+            second._finish_for_portal(self.e2, second.version, pauses)
+            self.assertEqual(pdf.call_count, 1)
+        shared = first.dispatch_ids & second.dispatch_ids
+        self.assertEqual(len(shared), 1)
+        self.assertEqual(shared.author_id, self.e2)
+        self.assertEqual(shared.user_id, self.u2)
+        self.assertEqual(base64.b64decode(shared.snapshot), b'%PDF-original')
+        self.assertEqual((first.dispatch_ids - shared).author_id, self.e1)
+        self.assertEqual((second.dispatch_ids - shared).author_id, self.e2)
+        shared.write({'state': 'error', 'error': 'Temporal'})
+        self.assertEqual(first.delivery_state, 'error')
+        self.assertEqual(second.delivery_state, 'error')
+        (first.dispatch_ids | second.dispatch_ids).write({'state': 'sent', 'error': False})
+        self.assertEqual(first.delivery_state, 'sent')
+        self.assertEqual(second.delivery_state, 'sent')
+
+    def test_discuss_rollback_and_new_assignment(self):
+        visit = self._report(self._task('Publicación', self.u1))
+        visit.write({'work1_start': '09:00', 'work1_end': '10:00'})
+        visit._complete_questionnaire()
+        daily = self.env['employee.work.report.daily'].sudo()._find(self.e1, current_work_date())
+        pauses = dict(break_start='', break_end='', lunch_start='', lunch_end='')
+        with patch.object(type(visit), '_pdf_bytes', return_value=b'%PDF-visit'), \
+                patch.object(type(daily), '_pdf_bytes', side_effect=UserError('Fallo de prueba')):
+            with self.assertRaises(UserError), self.env.cr.savepoint():
+                daily._finish_for_portal(self.e1, daily.version, pauses)
+        self.assertFalse(visit.channel_prepared_at)
+        self.assertEqual(daily.delivery_state, 'draft')
+        with patch.object(type(visit), '_pdf_bytes', return_value=b'%PDF-visit'), \
+                patch.object(type(daily), '_pdf_bytes', return_value=b'%PDF-daily'):
+            daily._finish_for_portal(self.e1, daily.version, pauses)
+        jobs = daily.dispatch_ids
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual(jobs.author_id, self.e1)
+        self._task('Adicional', self.u1)
+        self.assertFalse(daily.ready)
+        self.assertEqual(daily.delivery_state, 'draft')
+        self.assertEqual(len(jobs.exists()), 2)

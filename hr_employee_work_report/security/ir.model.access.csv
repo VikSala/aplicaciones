@@ -13,3 +13,6 @@ access_employee_work_report_media_attendance_manager,employee.work.report.media.
 access_employee_work_report_media_project_manager,employee.work.report.media.project.manager,model_employee_work_report_media,project.group_project_manager,1,1,1,1
 access_work_report_assignment_confirm,work.report.assignment.confirm,model_employee_work_report_assignment_confirm,project.group_project_user,1,1,1,1
 access_work_report_assignment_manager,work.report.assignment.manager,model_employee_work_report_assignment,project.group_project_manager,1,0,0,0
+access_daily_project,work.report.daily.project,model_employee_work_report_daily,project.group_project_manager,1,0,0,0
+access_daily_attendance,work.report.daily.attendance,model_employee_work_report_daily,hr_attendance.group_hr_attendance_manager,1,0,0,0
+access_report_dispatch_system,work.report.dispatch.system,model_employee_work_report_dispatch,base.group_system,1,0,0,0
