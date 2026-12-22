@@ -1,8 +1,14 @@
 # Actualizar Odoos: Contactos
 
-Módulo para Odoo 18 Community · 18.0.1.0.6 · LGPL-3
+Módulo para Odoo 18 Community · 18.0.1.0.7 · LGPL-3
 
 Distribuye los cambios de una compañía de origen a una o varias bases Odoo 18 mediante XML-RPC. Se instala **solo en el servidor de origen**. Los destinos usan la API estándar y no necesitan campos adicionales. Cada conexión tiene sus propios vínculos y pendientes. El ordenador desde el que se pulsa el botón se puede apagar una vez encolado el trabajo.
+
+## Destinos remotos por HTTP y HTTPS
+
+La URL admite un dominio, una IP o el nombre del servicio de Docker y un puerto opcional. Se admite una barra final. Por ejemplo, `http://192.168.1.20:8069/` se guarda como `http://192.168.1.20:8069`. Indique la base, el usuario y la contraseña en sus propios campos. Omita rutas como `/web` y `/xmlrpc/2`.
+
+Se utiliza el protocolo indicado tanto para autenticar como para sincronizar. HTTPS verifica el certificado y nunca cambia a HTTP en caso de error. **HTTP transmite la contraseña y los datos sin cifrar.** Utilice HTTPS o un túnel privado cifrado si el tráfico pasa por Internet. Guarde la conexión y los ajustes y pulse **Probar conexión** desde el origen.
 
 ## Contacto eliminado manualmente en destino
 
@@ -37,13 +43,13 @@ Se respetan los vínculos ya guardados, las referencias de sincronización y las
 3. Al guardar una contraseña sustituye la credencial anterior de ese destino. Si deja el campo vacío, se conserva lo que ya había, incluso si era una clave API. Cada módulo tiene ajustes independientes.
 4. Pulse **Probar conexión** y compruebe el resultado antes de activar la programación. La prueba y los envíos manuales y programados usan la misma contraseña. El destino debe permitir la autenticación por contraseña mediante XML-RPC.
 
-**Docker.** Desde el contenedor de origen, `localhost` apunta al propio contenedor con la configuración de red habitual. Para otro contenedor use una URL HTTPS accesible desde el origen, con certificado de confianza. El módulo restringe HTTP a las direcciones locales indicadas más abajo. Si la URL guardada es incorrecta, deshabilite la conexión anterior y configure una nueva. Revise los vínculos antes de enviar datos.
+**Docker.** Desde el contenedor de origen, `localhost` apunta al propio contenedor con la configuración de red habitual. Para otro contenedor de la misma red puede usar su nombre de servicio con el puerto interno, por ejemplo `http://odoo-destino:8069`. Si la URL guardada es incorrecta, deshabilite la conexión anterior y configure una nueva. Revise los vínculos antes de enviar datos.
 
 ## Pruebas locales y paso a producción
 
 Para actualizar, sustituya el directorio del módulo, reinicie Odoo y pulse Actualizar en Aplicaciones. Las conexiones anteriores se conservan.
 
-Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión, pulse Probar conexión y haga una simulación. HTTP local no cifra el tráfico.
+Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión, pulse Probar conexión y haga una simulación. HTTP no cifra el tráfico.
 
 Para producción, deshabilite la conexión de ensayo y cree otra con la URL HTTPS, la base y una contraseña del destino real. Cada conexión tiene vínculos independientes. Revise las bajas antes del primer envío. No copie a producción los vínculos ni las credenciales de prueba.
 
@@ -61,7 +67,7 @@ En **Contactos → Configuración → Ajustes**, los usuarios del grupo Ajustes 
 
 - **Autores** vacío incluye a todos. Si se seleccionan usuarios, se toma el autor del último cambio pendiente de la ficha o de sus cuentas. Sin eventos se usa el último editor del contacto. El filtro se aplica también a una ficha y al envío completo. El autor y la persona que pulsa el botón pueden ser distintos.
 - Para cada destino, indique nombre, URL sin ruta, base, login, contraseña y, si procede, el ID de compañía remoto. Cero utiliza la compañía principal del usuario técnico. Use un ID fijo en destinos multicompañía. Utilice una URL distinta del origen y no cree dos alias del mismo destino. La conexión se hace desde el servidor Odoo de origen.
-- Use un certificado válido y de confianza para ese servidor. Para un Odoo remoto publicado por HTTP habilite primero HTTPS, por ejemplo, mediante un proxy inverso. La URL, la base y la compañía remota quedan fijas una vez guardadas. Si cambia el servidor, deshabilite la conexión previa y prepare otra. Una conexión deshabilitada sigue acumulando cambios para su reanudación.
+- Con HTTPS use un certificado válido y de confianza para ese servidor. La URL, la base y la compañía remota quedan fijas una vez guardadas. Si cambia el servidor, deshabilite la conexión previa y prepare otra. Una conexión deshabilitada sigue acumulando cambios para su reanudación.
 - Cree una cuenta técnica por destino con acceso a las compañías y contactos previstos, incluidas las fichas archivadas. Necesita leer las relaciones empleadas, crear y modificar contactos y, si corresponde, eliminar contactos y administrar cuentas bancarias. El permiso de borrado permite eliminaciones reales. Si falta, se intentará archivar. No se requieren permisos para crear usuarios.
 - El formulario oculta la contraseña. El módulo la guarda en una tabla privada del origen **sin cifrado en reposo**. Use una cuenta técnica con los permisos necesarios y proteja la base de datos, los registros y las copias de seguridad. Si cambia la contraseña en destino, actualícela en cada conexión que utilice esa cuenta.
 - Guarde el formulario y los ajustes. Pulse **Probar conexión**. Se validan autenticación, lectura de fichas y comerciales configurados. Los permisos de escritura y las restricciones de negocio solo se comprueban en operaciones reales.

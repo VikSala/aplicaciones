@@ -19,9 +19,66 @@ class TestLoopback(unittest.TestCase):
         for url in ('http://localhost:8070', 'http://127.0.0.1:8069', 'http://[::1]:8071', 'https://example.invalid'):
             self.assertEqual(e.endpoint(url + '/'), url)
 
+    def test_http_remote_bases(self):
+        for url in ('http://192.0.2.20:8069', 'http://192.168.1.8:8069', 'http://odoo_destino:8069',
+                    'http://odoo-destino:8073', 'http://erp.example.invalid', 'http://[2001:db8::1]:8069'):
+            with self.subTest(url=url):
+                self.assertEqual(e.endpoint(' ' + url.upper() + '/ '), url)
+
+    def test_remote_http_auth_and_objects(self):
+        # Exercise XML-RPC over real HTTP sockets. Redirect the test address only
+        # inside this process, leaving the requested host and port unchanged.
+        import socket
+        from unittest.mock import patch
+        dial = socket.create_connection
+        hosts, calls = [], []
+
+        class RecordHost(Handler):
+            def do_POST(self):
+                hosts.append((self.headers['Host'], self.path))
+                return super().do_POST()
+
+        def execute(db, uid, password, model, method, args, kwargs):
+            self.assertEqual((db, uid, password), ('remote', 8, 'test-only'))
+            calls.append(method)
+            if method == 'write':
+                return True
+            return {'res.users': [{'company_id': [1, 'Demo'], 'company_ids': [1]}],
+                    'res.company': [{'partner_id': [4, 'Demo'], 'currency_id': [1, 'EUR']}],
+                    'res.currency': [{'name': 'EUR'}]}[model]
+
+        with SimpleXMLRPCServer(('127.0.0.1', 0), requestHandler=RecordHost, logRequests=False) as server:
+            server.register_function(lambda *args: 8, 'authenticate')
+            server.register_function(execute, 'execute_kw')
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def route(address, *args, **kwargs):
+                    self.assertEqual(address, ('192.0.2.20', 8069))
+                    return dial(server.server_address, *args, **kwargs)
+                with patch.object(socket, 'create_connection', side_effect=route):
+                    client = e.Client('http://192.0.2.20:8069/', 'remote', 'demo', 'test-only', 0)
+                    client.write('demo', 7, {'name': 'Prueba'})
+                self.assertEqual(hosts[0], ('192.0.2.20:8069', '/xmlrpc/2/common'))
+                self.assertEqual(hosts[1:], [('192.0.2.20:8069', '/xmlrpc/2/object')] * len(calls))
+                self.assertEqual(calls.count('write'), 1)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_https_never_falls_back_to_http(self):
+        from unittest.mock import patch
+        with patch.object(e.Transport, 'single_request', side_effect=e.ssl.SSLError('test')) as tls, \
+                patch.object(e.HttpTransport, 'single_request') as plain:
+            with self.assertRaises(e.ssl.SSLError):
+                e.Client('https://erp.example.invalid', 'remote', 'demo', 'test-only', 0)
+            tls.assert_called_once()
+            plain.assert_not_called()
+
     def test_rejected(self):
-        for addr in ('localhost.example.org', 'localhost@other.invalid', '127.0.0.1:0',
-                     '192.168.1.8:8069', '0.0.0.0', 'localhost:8070/path', 'localhost:99999'):
+        for addr in ('localhost@other.invalid', '127.0.0.1:0', 'example.invalid:', 'example.invalid?db=1',
+                     'odoo:8069#x', 'odoo:8069/web', '0.0.0.0', 'localhost:8070/path', 'localhost:99999',
+                     '[::]', '[::1]wrong', 'user:pass@odoo:8069', 'a..b', '1.2.3.400', 'a b', 'a\nb'):
             with self.assertRaises(e.Issue):
                 e.endpoint('http://' + addr)
 

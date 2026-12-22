@@ -75,7 +75,7 @@ class Fake:
 class TestEngine(unittest.TestCase):
     def test_https(self):
         self.assertEqual(e.endpoint('https://Example.invalid:8069/'), 'https://example.invalid:8069')
-        for s in ('http://a','https://a:q@b','https://a/path','https://a?q',
+        for s in ('ftp://a','https://a:q@b','https://a/path','https://a?q',
                   'https://a:0', 'https://a:80000', 'https://a b'):
             with self.assertRaises(e.Issue):
                 e.endpoint(s)

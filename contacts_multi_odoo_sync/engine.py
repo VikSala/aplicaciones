@@ -5,6 +5,7 @@ from datetime import date, datetime
 import re
 import ssl
 import http.client
+from ipaddress import ip_address
 import xmlrpc.client as rpc
 from urllib.parse import urlsplit
 
@@ -14,18 +15,35 @@ class Issue(Exception):
 
 
 def endpoint(url):
+    """Validate a base URL without resolving or connecting to the host."""
     try:
-        parts = urlsplit(url.strip())
-        local = parts.scheme == 'http' and parts.hostname in {'localhost', '127.0.0.1', '::1'}
-        if ((parts.scheme != 'https' and not local) or not parts.hostname or parts.username is not None
-                or parts.password is not None or parts.query or parts.fragment
+        raw = url.strip()
+        parts = urlsplit(raw)
+        host = parts.hostname
+        if (parts.scheme not in ('http', 'https') or not host or parts.username is not None
+                or '?' in raw or '#' in raw or parts.path.rstrip('/') or parts.port == 0
                 or parts.netloc.endswith(':') or any(ord(c) < 32 for c in url)
-                or parts.path.rstrip('/') or parts.port == 0
-                or any(c.isspace() or c == chr(92) for c in url.strip())):
-            raise ValueError()
+                or any(c.isspace() or c == chr(92) for c in raw)):
+            raise ValueError
+        if ':' in host or re.fullmatch(r'[0-9.]+', host):
+            address = ip_address(host)
+            if address.is_unspecified or address.is_multicast or '%' in host:
+                raise ValueError
+            authority = f'[{host}]' if address.version == 6 else host
+        else:
+            authority = host.encode('idna').decode('ascii').lower()
+            if len(authority) > 254 or not all(
+                    re.fullmatch(r'[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?', part)
+                    for part in authority.removesuffix('.').split('.')):
+                raise ValueError
+        if parts.port is not None:
+            authority += f':{parts.port}'
+        if parts.netloc.isascii() and parts.netloc.lower() != authority:
+            raise ValueError
     except (ValueError, AttributeError):
-        raise Issue('Use HTTPS o HTTP local (localhost, 127.0.0.1 o [::1]) sin rutas ni credenciales.') from None
-    return parts.scheme + '://' + parts.netloc.lower()
+        raise Issue('Use una URL base HTTP o HTTPS con dominio o IP y puerto opcional, '
+                    'sin rutas ni credenciales.') from None
+    return parts.scheme + '://' + authority
 
 
 class Transport(rpc.SafeTransport):
@@ -42,14 +60,12 @@ class Transport(rpc.SafeTransport):
         return self.single_request(*args, **kwargs)
 
 
-class LocalTransport(rpc.Transport):
-    """Plain HTTP only for validated loopback URLs. Never replay requests."""
+class HttpTransport(rpc.Transport):
+    """Use HTTP only for explicitly configured HTTP destinations. Never replay requests."""
     def make_connection(self, host):
         if self._connection and host == self._connection[0]:
             return self._connection[1]
         parts = urlsplit('http://' + host)
-        if parts.hostname not in {'localhost', '127.0.0.1', '::1'}:
-            raise Issue('HTTP solo está permitido en el equipo local.')
         conn = http.client.HTTPConnection(host, timeout=12)
         if parts.hostname == 'localhost':
             # Preserve the Host header for dbfilter, but only dial loopback.
@@ -65,7 +81,7 @@ class LocalTransport(rpc.Transport):
 class Client:
     def __init__(self, url, db, login, password, company):
         url = endpoint(url)
-        transport = LocalTransport if url.startswith('http://') else Transport
+        transport = HttpTransport if url.startswith('http://') else Transport
         common = rpc.ServerProxy(url + '/xmlrpc/2/common', transport=transport())
         if not password:
             raise Issue('Falta la contraseña del usuario técnico en Ajustes.')

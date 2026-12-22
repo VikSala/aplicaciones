@@ -62,6 +62,12 @@ class TestContactsSync(TransactionCase):
         self.assertTrue(new.has_key)
         self.assertEqual(new._credential().secret, '  nueva  ')
 
+    def test_remote_http_target(self):
+        target = self.env['ocos.target'].create({
+            'name': 'HTTP', 'config_id': self.cfg.id, 'url': 'http://192.0.2.20:8069/',
+            'db': 'other', 'login': 'sync', 'enabled': False})
+        self.assertEqual(target.url, 'http://192.0.2.20:8069')
+
     def execute_job(self, mode='single', preview=False):
         run = self.run_model._start(self.env.company.id, self.env.uid, self.target.ids,
                                     mode, preview, True, self.p.id)
@@ -77,7 +83,7 @@ class TestContactsSync(TransactionCase):
         self.assertFalse(self.target.password)
         self.assertTrue(self.target.has_key)
         with self.assertRaises(ValidationError):
-            self.env['ocos.target'].create({'name': 'Otra', 'url': 'http://example.invalid',
+            self.env['ocos.target'].create({'name': 'Otra', 'url': 'http://example.invalid/web',
                 'db': 'test', 'login': 'sync', 'config_id': self.cfg.id})
 
     def test_notes_are_plain_xmlrpc_strings(self):

@@ -1,8 +1,14 @@
 # Actualizar Odoos: Productos
 
-**18.0.1.0.12 · Odoo 18 Community · LGPL-3**
+**18.0.1.0.13 · Odoo 18 Community · LGPL-3**
 
 Envía el catálogo desde la compañía activa del Odoo de origen a una o varias bases mediante XML-RPC. Se instala solo en el origen y funciona de manera independiente del módulo de Contactos. Los destinos no necesitan un complemento receptor. Se comparan los datos en memoria sin generar libros Excel ni depender de un ordenador local.
+
+## Destinos remotos por HTTP y HTTPS
+
+La URL admite un dominio, una IP o el nombre del servicio de Docker y un puerto opcional. Se admite una barra final. Por ejemplo, `http://192.168.1.20:8069/` se guarda como `http://192.168.1.20:8069`. Indique la base, el usuario y la contraseña en sus propios campos. Omita rutas como `/web` y `/xmlrpc/2`.
+
+Se utiliza el protocolo indicado tanto para autenticar como para sincronizar. HTTPS verifica el certificado y nunca cambia a HTTP en caso de error. **HTTP transmite la contraseña y los datos sin cifrar.** Utilice HTTPS o un túnel privado cifrado si el tráfico pasa por Internet. Guarde la conexión y los ajustes y pulse **Probar conexión** desde el origen.
 
 ## Si se ha eliminado el producto en destino
 
@@ -82,7 +88,7 @@ La equivalencia manual prevalece para ese proveedor en ese destino. Requiere que
 3. Al guardar una contraseña sustituye la credencial anterior de ese destino. Si deja el campo vacío, se conserva lo que ya había, incluso si era una clave API. Cada módulo tiene ajustes independientes.
 4. Pulse **Probar conexión** y compruebe el resultado antes de activar la programación. La prueba y los envíos manuales y programados usan la misma contraseña. El destino debe permitir la autenticación por contraseña mediante XML-RPC.
 
-**Docker.** Desde el contenedor de origen, `localhost` apunta al propio contenedor con la configuración de red habitual. Para otro contenedor use una URL HTTPS accesible desde el origen, con certificado de confianza. El módulo restringe HTTP a las direcciones locales indicadas más abajo. Si la URL guardada es incorrecta, deshabilite la conexión anterior y configure una nueva. Revise los vínculos antes de enviar datos.
+**Docker.** Desde el contenedor de origen, `localhost` apunta al propio contenedor con la configuración de red habitual. Para otro contenedor de la misma red puede usar su nombre de servicio con el puerto interno, por ejemplo `http://odoo-destino:8069`. Si la URL guardada es incorrecta, deshabilite la conexión anterior y configure una nueva. Revise los vínculos antes de enviar datos.
 
 ## Actualización 18.0.1.0.5
 
@@ -99,7 +105,7 @@ Para una revisión conjunta se incluye docs/diagnostico.sql. Es una consulta opc
 
 Para actualizar, sustituya el directorio del módulo, reinicie Odoo y pulse Actualizar en Aplicaciones. Las conexiones anteriores se conservan.
 
-Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión, pulse Probar conexión y haga una simulación. HTTP local no cifra el tráfico.
+Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión, pulse Probar conexión y haga una simulación. HTTP no cifra el tráfico.
 
 Para producción, deshabilite la conexión de ensayo y cree otra con la URL HTTPS, la base y una contraseña del destino real. Cada conexión tiene vínculos independientes. Revise las bajas antes del primer envío. No copie a producción los vínculos ni las credenciales de prueba.
 
@@ -117,7 +123,7 @@ Cada compañía tiene sus propias conexiones. Añada una línea por destino y gu
 
 | Campo | Qué indicar |
 |---|---|
-| URL | Dirección HTTPS accesible desde el servidor de origen, sin ruta ni credenciales. Se verifica el certificado. Si el servidor remoto está en HTTP, publique primero un acceso HTTPS. |
+| URL | Dirección HTTP o HTTPS accesible desde el servidor de origen, sin ruta ni credenciales. Con HTTPS se verifica el certificado. |
 | Base de datos | Nombre técnico de la base de destino. Evite alias que apunten al mismo destino o al origen. |
 | Usuario técnico y Password | Login y contraseña del usuario en destino. En blanco se conserva la credencial actual. |
 | ID de compañía remota | Cero usa la compañía principal del usuario técnico. En multicompañía conviene fijar un ID autorizado. |

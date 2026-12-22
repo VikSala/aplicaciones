@@ -91,7 +91,8 @@ class Target(models.Model):
     company_id = fields.Many2one(related='config_id.company_id', store=True, index=True)
     enabled = fields.Boolean('Habilitado', default=False)
     url = fields.Char('URL del destino', required=True, groups=ADMIN,
-        help='Producción por HTTPS. Pruebas locales con http://localhost:8070 o http://127.0.0.1:8070.')
+        help='URL base HTTP o HTTPS, por ejemplo http://odoo:8069 o https://odoo.ejemplo.es. '
+             'HTTP transmite la contraseña y los datos sin cifrar. Use HTTPS si la conexión pasa por Internet.')
     db = fields.Char('Base de datos', required=True, groups=ADMIN)
     login = fields.Char('Usuario técnico', required=True, groups=ADMIN)
     remote_company = fields.Integer('ID de compañía remota', default=0, groups=ADMIN)

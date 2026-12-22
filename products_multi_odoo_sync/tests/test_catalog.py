@@ -903,7 +903,7 @@ class Tests(unittest.TestCase):
             self.assertNotIn('secret',e.error_text(exc))
 
     def test_https(self):
-        for url in ('http://a','https://a:q@b','https://a/path','https://a:0'):
+        for url in ('ftp://a','https://a:q@b','https://a/path','https://a:0'):
             with self.assertRaises(e.Issue):
                 e.endpoint(url)
 
