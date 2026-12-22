@@ -1,6 +1,6 @@
 {
     'name': 'Productos • Actualizar Odoos',
-    'version': '18.0.1.0.13',
+    'version': '18.0.1.0.14',
     'summary': 'Distribución unidireccional de productos a varias bases Odoo 18',
     'category': 'Inventory/Inventory',
     'license': 'LGPL-3',

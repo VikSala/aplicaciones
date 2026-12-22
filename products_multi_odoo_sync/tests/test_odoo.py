@@ -187,6 +187,11 @@ class TestProductsSync(TransactionCase):
             view = self.env[model].get_view(view_id=self.env.ref(xmlid).id, view_type=kind)
             root = etree.fromstring(view['arch'].encode())
             self.assertEqual(len(root.xpath('//button[@name=$method]', method=action)), 1, xmlid)
+            if kind == 'form':
+                buttons = root.xpath('/form/header/button[@name=$method]', method=action)
+                self.assertEqual(len(buttons), 1, xmlid)
+                self.assertIn('btn-primary', buttons[0].get('class', '').split())
+                self.assertEqual(buttons[0].get('icon'), 'fa-refresh')
 
     def test_form_actions(self):
         self.assertEqual(self.p.action_opos_sync()['context']['default_template_id'],self.p.id)

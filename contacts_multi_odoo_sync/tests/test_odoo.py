@@ -1,5 +1,6 @@
 """Integration suite for an isolated Odoo database. No external service is contacted."""
 from unittest.mock import patch
+from lxml import etree
 from odoo.tests import TransactionCase, tagged
 from odoo.exceptions import ValidationError
 from .. import engine as e
@@ -124,6 +125,15 @@ class TestContactsSync(TransactionCase):
         self.assertEqual(links.search(domain), link)
         self.assertEqual(link.remote_id, 101)
         self.assertEqual(self.execute_job().job_ids.unchanged, 1)
+
+    def test_contact_button_in_header(self):
+        view = self.p.get_view(view_id=self.env.ref('base.view_partner_form').id, view_type='form')
+        root = etree.fromstring(view['arch'].encode())
+        self.assertEqual(len(root.xpath("//button[@name='action_ocos_sync']")), 1)
+        buttons = root.xpath("/form/header/button[@name='action_ocos_sync']")
+        self.assertEqual(len(buttons), 1)
+        self.assertIn('btn-primary', buttons[0].get('class', '').split())
+        self.assertEqual(buttons[0].get('icon'), 'fa-refresh')
 
     def test_filter(self):
         another = self.env.ref('base.user_admin') if self.env.uid == 1 else self.env.ref('base.user_root')

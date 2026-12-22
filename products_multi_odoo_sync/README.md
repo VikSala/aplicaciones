@@ -1,6 +1,6 @@
 # Actualizar Odoos: Productos
 
-**18.0.1.0.13 · Odoo 18 Community · LGPL-3**
+**18.0.1.0.14 · Odoo 18 Community · LGPL-3**
 
 Envía el catálogo desde la compañía activa del Odoo de origen a una o varias bases mediante XML-RPC. Se instala solo en el origen y funciona de manera independiente del módulo de Contactos. Los destinos no necesitan un complemento receptor. Se comparan los datos en memoria sin generar libros Excel ni depender de un ordenador local.
 

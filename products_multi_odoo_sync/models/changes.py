@@ -2,6 +2,21 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 
+def _place_sync_button(arch, action):
+    """Handle a form that had no header when the inherited XML was applied."""
+    button = arch.find(f"./sheet/button[@name='{action}']")
+    if button is None:
+        return
+    header = arch.find('header')
+    if header is None:
+        header = arch.makeelement('header')
+        for attr in ('groups', 'invisible'):
+            if button.get(attr):
+                header.set(attr, button.get(attr))
+        button.getparent().addprevious(header)
+    header.append(button)
+
+
 class Event(models.Model):
     _name = 'opos.event'
     _description = 'Cambio pendiente de distribución'
@@ -31,6 +46,13 @@ class Link(models.Model):
 
 class Template(models.Model):
     _inherit = 'product.template'
+
+    @api.model
+    def _get_view(self, view_id=None, view_type='form', **options):
+        arch, view = super()._get_view(view_id=view_id, view_type=view_type, **options)
+        if view_type == 'form':
+            _place_sync_button(arch, 'action_opos_sync')
+        return arch, view
 
     opos_can_sync = fields.Boolean(compute='_compute_opos_can_sync')
 
@@ -91,6 +113,13 @@ class Template(models.Model):
 
 class Variant(models.Model):
     _inherit = 'product.product'
+
+    @api.model
+    def _get_view(self, view_id=None, view_type='form', **options):
+        arch, view = super()._get_view(view_id=view_id, view_type=view_type, **options)
+        if view_type == 'form':
+            _place_sync_button(arch, 'action_opos_from_variant')
+        return arch, view
 
     @api.model_create_multi
     def create(self, vals_list):

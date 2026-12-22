@@ -1,6 +1,6 @@
 # Actualizar Odoos: Contactos
 
-Módulo para Odoo 18 Community · 18.0.1.0.7 · LGPL-3
+Módulo para Odoo 18 Community · 18.0.1.0.8 · LGPL-3
 
 Distribuye los cambios de una compañía de origen a una o varias bases Odoo 18 mediante XML-RPC. Se instala **solo en el servidor de origen**. Los destinos usan la API estándar y no necesitan campos adicionales. Cada conexión tiene sus propios vínculos y pendientes. El ordenador desde el que se pulsa el botón se puede apagar una vez encolado el trabajo.
 

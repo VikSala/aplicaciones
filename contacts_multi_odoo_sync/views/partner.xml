@@ -3,13 +3,15 @@
         <field name="name">res.partner.form.ocos</field>
         <field name="model">res.partner</field>
         <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="priority" eval="90"/>
         <field name="arch" type="xml">
-            <xpath expr="//form/sheet" position="before">
-                <div class="px-3 py-2" invisible="not id or not ocos_can_sync" groups="base.group_user">
-                    <field name="ocos_can_sync" invisible="1"/>
-                    <button name="action_ocos_sync" type="object" class="btn-primary" icon="fa-refresh"
+            <xpath expr="/form/sheet" position="inside">
+                <field name="ocos_can_sync" invisible="1" groups="base.group_user"/>
+            </xpath>
+            <xpath expr="/form/header | /form[not(header)]/sheet" position="inside">
+                <button name="action_ocos_sync" type="object" class="btn-primary" icon="fa-refresh"
+                        groups="base.group_user" invisible="not id or not ocos_can_sync"
                         string="Actualizar Odoos: Contactos"/>
-                </div>
             </xpath>
         </field>
     </record>
