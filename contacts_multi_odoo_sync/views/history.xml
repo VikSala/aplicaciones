@@ -1,0 +1,57 @@
+<odoo>
+    <record id="view_ocos_runs" model="ir.ui.view">
+        <field name="name">ocos.run.list</field>
+        <field name="model">ocos.run</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0" edit="0" decoration-warning="state == 'warning'">
+                <field name="started"/><field name="finished"/><field name="user_id"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="mode"/><field name="preview"/><field name="automatic"/>
+                <field name="state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_ocos_run" model="ir.ui.view">
+        <field name="name">ocos.run.form</field>
+        <field name="model">ocos.run</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <header>
+                    <button name="action_retry" type="object" string="Reintentar destinos con incidencias"
+                            class="btn-primary" invisible="state != 'warning'"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <div role="alert" class="alert alert-info" invisible="state not in ['queued','running']">
+                        Puede cerrar esta ventana. Recibirá un aviso al finalizar. Recargue la vista para ver el avance.
+                    </div>
+                    <group>
+                        <group><field name="started"/><field name="finished"/><field name="user_id"/></group>
+                        <group><field name="mode"/><field name="preview"/><field name="automatic"/></group>
+                    </group>
+                    <separator string="Resultados por destino"/>
+                    <field name="job_ids">
+                        <list decoration-danger="errors &gt; 0">
+                            <field name="target_id"/><field name="created"/><field name="updated"/>
+                            <field name="deleted"/><field name="archived"/><field name="skipped"/>
+                            <field name="unchanged"/><field name="errors"/><field name="done"/>
+                        </list>
+                    </field>
+                    <separator string="Detalle de operaciones e incidencias"/>
+                    <field name="line_ids">
+                        <list decoration-danger="result == 'error'" decoration-warning="result == 'archive'">
+                            <field name="target_id"/><field name="source_id"/><field name="result"/><field name="detail"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="history_action" model="ir.actions.act_window">
+        <field name="name">Historial de sincronización</field>
+        <field name="res_model">ocos.run</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <menuitem id="menu_ocos_history" parent="contacts.menu_contacts" name="Historial de sincronización"
+              sequence="80" action="history_action" groups="base.group_user"/>
+</odoo>

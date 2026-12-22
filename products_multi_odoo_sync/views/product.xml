@@ -1,0 +1,72 @@
+<odoo>
+    <record id="view_product_opos_form" model="ir.ui.view">
+        <field name="name">product.template.form.opos</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_only_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/sheet" position="before">
+                <div class="px-3 py-2" invisible="not id or not opos_can_sync" groups="base.group_user">
+                    <field name="opos_can_sync" invisible="1"/>
+                    <button name="action_opos_sync" type="object" class="btn-primary" icon="fa-refresh"
+                        string="Actualizar Odoos: Productos"/>
+                </div>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_variant_opos_form" model="ir.ui.view">
+        <field name="name">product.product.form.opos</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_normal_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/sheet" position="before">
+                <div class="px-3 py-2" invisible="not id" groups="base.group_user">
+                    <button name="action_opos_from_variant" type="object" class="btn-primary" icon="fa-refresh"
+                        help="Abre el asistente para la plantilla y todas sus variantes."
+                        string="Actualizar Odoos: Productos"/>
+                </div>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_opos_list" model="ir.ui.view">
+        <field name="name">product.template.list.opos</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_tree_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="/list" position="inside">
+                <header>
+                    <button name="action_opos_sync" type="object" display="always" groups="base.group_user"
+                            string="Actualizar Odoos: Productos"/>
+                </header>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_opos_wizard" model="ir.ui.view">
+        <field name="name">opos.wizard.form</field>
+        <field name="model">opos.wizard</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="target_ids" widget="many2many_checkboxes"/>
+                    <field name="mode" widget="radio"/>
+                    <field name="template_id" invisible="mode != 'single'" force_save="1"/>
+                    <field name="include_delete" invisible="mode == 'single'"/>
+                    <field name="preview"/>
+                </group>
+                <div class="alert alert-info" role="alert" invisible="mode != 'single'">
+                    El envío de una ficha incluye sus variantes y los datos activados para cada destino.
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="preview or not include_delete or mode == 'single'">
+                    Las bajas explícitas de productos vinculados intentarán eliminar la ficha remota. Si el destino rechaza el borrado se intentará archivar.
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not preview">
+                    La simulación no escribe en los destinos ni consume cambios pendientes.
+                </div>
+                <footer>
+                    <button name="action_start" type="object" string="Simular" class="btn-primary" invisible="not preview"/>
+                    <button name="action_start" type="object" string="Sincronizar" class="btn-primary" invisible="preview"/>
+                    <button special="cancel" string="Cancelar"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

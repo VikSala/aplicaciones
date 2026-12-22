@@ -1,0 +1,68 @@
+<odoo>
+    <record id="rule_config_company" model="ir.rule">
+        <field name="name">Contactos: config por compañía</field>
+        <field name="model_id" ref="model_ocos_config"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_target_company" model="ir.rule">
+        <field name="name">Contactos: target por compañía</field>
+        <field name="model_id" ref="model_ocos_target"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_sales_company" model="ir.rule">
+        <field name="name">Contactos: sales por compañía</field>
+        <field name="model_id" ref="model_ocos_sales"/>
+        <field name="domain_force">[('target_id.company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_run_company" model="ir.rule">
+        <field name="name">Contactos: run por compañía</field>
+        <field name="model_id" ref="model_ocos_run"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_run_user" model="ir.rule">
+        <field name="name">Historial de contactos: run user</field>
+        <field name="model_id" ref="model_ocos_run"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_run_system" model="ir.rule">
+        <field name="name">Historial de contactos: run system</field>
+        <field name="model_id" ref="model_ocos_run"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+    <record id="rule_job_company" model="ir.rule">
+        <field name="name">Contactos: job por compañía</field>
+        <field name="model_id" ref="model_ocos_job"/>
+        <field name="domain_force">[('run_id.company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_job_user" model="ir.rule">
+        <field name="name">Historial de contactos: job user</field>
+        <field name="model_id" ref="model_ocos_job"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('run_id.user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_job_system" model="ir.rule">
+        <field name="name">Historial de contactos: job system</field>
+        <field name="model_id" ref="model_ocos_job"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+    <record id="rule_line_company" model="ir.rule">
+        <field name="name">Contactos: line por compañía</field>
+        <field name="model_id" ref="model_ocos_line"/>
+        <field name="domain_force">[('run_id.company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_line_user" model="ir.rule">
+        <field name="name">Historial de contactos: line user</field>
+        <field name="model_id" ref="model_ocos_line"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('run_id.user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_line_system" model="ir.rule">
+        <field name="name">Historial de contactos: line system</field>
+        <field name="model_id" ref="model_ocos_line"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+</odoo>

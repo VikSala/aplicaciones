@@ -1,0 +1,68 @@
+<odoo>
+    <record id="rule_config_company" model="ir.rule">
+        <field name="name">Productos: config por compañía</field>
+        <field name="model_id" ref="model_opos_config"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_target_company" model="ir.rule">
+        <field name="name">Productos: target por compañía</field>
+        <field name="model_id" ref="model_opos_target"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_run_company" model="ir.rule">
+        <field name="name">Productos: run por compañía</field>
+        <field name="model_id" ref="model_opos_run"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_run_user" model="ir.rule">
+        <field name="name">Historial de productos: run user</field>
+        <field name="model_id" ref="model_opos_run"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_run_system" model="ir.rule">
+        <field name="name">Historial de productos: run system</field>
+        <field name="model_id" ref="model_opos_run"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+    <record id="rule_job_company" model="ir.rule">
+        <field name="name">Productos: job por compañía</field>
+        <field name="model_id" ref="model_opos_job"/>
+        <field name="domain_force">[('run_id.company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_job_user" model="ir.rule">
+        <field name="name">Historial de productos: job user</field>
+        <field name="model_id" ref="model_opos_job"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('run_id.user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_job_system" model="ir.rule">
+        <field name="name">Historial de productos: job system</field>
+        <field name="model_id" ref="model_opos_job"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+    <record id="rule_line_company" model="ir.rule">
+        <field name="name">Productos: line por compañía</field>
+        <field name="model_id" ref="model_opos_line"/>
+        <field name="domain_force">[('run_id.company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_line_user" model="ir.rule">
+        <field name="name">Historial de productos: line user</field>
+        <field name="model_id" ref="model_opos_line"/>
+        <field name="groups" eval="[(4,ref('base.group_user'))]"/>
+        <field name="domain_force">[('run_id.user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_line_system" model="ir.rule">
+        <field name="name">Historial de productos: line system</field>
+        <field name="model_id" ref="model_opos_line"/>
+        <field name="groups" eval="[(4,ref('base.group_system'))]"/>
+        <field name="domain_force">[(1,"=",1)]</field>
+    </record>
+    <record id="rule_vendor_match_company" model="ir.rule">
+        <field name="name">Equivalencias de proveedores por compañía</field>
+        <field name="model_id" ref="model_opos_vendor_match"/>
+        <field name="domain_force">[('target_id.company_id','in',company_ids)]</field>
+    </record>
+</odoo>

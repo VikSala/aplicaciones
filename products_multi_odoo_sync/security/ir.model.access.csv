@@ -1,0 +1,10 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_opos_config,opos.config,model_opos_config,base.group_system,1,1,1,0
+access_opos_target,opos.target,model_opos_target,base.group_system,1,1,1,1
+access_opos_target_read,opos.target.read,model_opos_target,base.group_user,1,0,0,0
+access_opos_bind,opos.bind,model_opos_bind,base.group_system,1,1,1,1
+access_opos_wizard,opos.wizard,model_opos_wizard,base.group_user,1,1,1,1
+access_opos_run,opos.run,model_opos_run,base.group_user,1,0,0,0
+access_opos_job,opos.job,model_opos_job,base.group_user,1,0,0,0
+access_opos_line,opos.line,model_opos_line,base.group_user,1,0,0,0
+access_opos_vendor_match,opos.vendor.match,model_opos_vendor_match,base.group_system,1,1,1,1

@@ -1,0 +1,10 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ocos_config,ocos.config,model_ocos_config,base.group_system,1,1,1,0
+access_ocos_target,ocos.target,model_ocos_target,base.group_system,1,1,1,1
+access_ocos_target_read,ocos.target.read,model_ocos_target,base.group_user,1,0,0,0
+access_ocos_sales,ocos.sales,model_ocos_sales,base.group_system,1,1,1,1
+access_ocos_bind,ocos.bind,model_ocos_bind,base.group_system,1,1,1,1
+access_ocos_wizard,ocos.wizard,model_ocos_wizard,base.group_user,1,1,1,1
+access_ocos_run,ocos.run,model_ocos_run,base.group_user,1,0,0,0
+access_ocos_job,ocos.job,model_ocos_job,base.group_user,1,0,0,0
+access_ocos_line,ocos.line,model_ocos_line,base.group_user,1,0,0,0

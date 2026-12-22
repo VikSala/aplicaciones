@@ -1,0 +1,111 @@
+<odoo>
+    <record id="view_ocos_target" model="ir.ui.view">
+        <field name="name">ocos.target.form</field>
+        <field name="model">ocos.target</field>
+        <field name="arch" type="xml">
+            <form string="Conexión con otro Odoo" duplicate="0">
+                <sheet>
+                    <group>
+                        <group string="Destino">
+                            <field name="name" placeholder="Odoo de distribución"/>
+                            <field name="url" readonly="id" placeholder="https://odoo.ejemplo.es"/>
+                            <field name="db" readonly="id"/>
+                            <field name="remote_company" readonly="id" help="Cero usa la compañía principal del usuario remoto."/>
+                            <field name="enabled"/>
+                        </group>
+                        <group string="Acceso">
+                            <field name="login"/>
+                            <field name="password" string="Password" password="True" placeholder="En blanco conserva la credencial actual"/>
+                            <field name="has_key"/>
+                            <field name="last_ok"/>
+                        </group>
+                    </group>
+                    <group string="Datos a sincronizar">
+                        <field name="legacy"/>
+                        <field name="banks"/>
+                        <field name="images"/>
+                        <field name="trade_field" placeholder="Por ejemplo, x_nombre_comercial"/>
+                    </group>
+                    <separator string="Equivalencias de comerciales"/>
+                    <p>Si no hay equivalencia se busca el mismo login en destino. No se crean usuarios.</p>
+                    <field name="sales_ids">
+                        <list editable="bottom">
+                            <field name="user_id" domain="[('share','=',False)]" options="{'no_create':True}"/>
+                            <field name="login"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_ocos_config" model="ir.ui.view">
+        <field name="name">ocos.config.form</field>
+        <field name="model">ocos.config</field>
+        <field name="arch" type="xml">
+            <form string="Ajustes de Contactos" create="0" delete="0" duplicate="0">
+                <sheet>
+                    <h1>Sincronización entre Odoos</h1>
+                    <group>
+                        <group string="Origen">
+                            <field name="company_id" readonly="1"/>
+                            <field name="user_ids" widget="many2many_tags" placeholder="Vacío = todos los autores" options="{'no_create':True}"/>
+                            <field name="total"/>
+                        </group>
+                        <group string="Programación">
+                            <field name="automatic"/>
+                            <field name="runner_id" invisible="not automatic" required="automatic" domain="[('share','=',False)]" options="{'no_create':True}"/>
+                            <field name="interval" invisible="not automatic"/>
+                            <field name="next_run" invisible="not automatic"/>
+                        </group>
+                    </group>
+                    <separator string="Odoos de destino"/>
+                    <p>Guarde los ajustes antes de probar cada conexión. Una vez guardadas, la URL, la base y la compañía remota quedan fijas.</p>
+                    <field name="target_ids" nolabel="1">
+                        <list>
+                            <field name="enabled"/>
+                            <field name="name"/>
+                            <field name="url"/>
+                            <field name="db"/>
+                            <field name="login"/>
+                            <field name="has_key"/>
+                            <field name="last_ok"/>
+                            <button name="action_test" type="object" string="Probar conexión" invisible="not id"/>
+                            <button name="action_bind" type="object" string="Vincular ficha" invisible="not id"/>
+                        </list>
+                    </field>
+                    <div class="alert alert-warning" role="alert" invisible="not automatic">
+                        La programación incluye las bajas vinculadas. Si Odoo rechaza su eliminación, se intentará archivarlas.
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_ocos_bind" model="ir.ui.view">
+        <field name="name">ocos.bind.form</field>
+        <field name="model">ocos.bind</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="target_id" readonly="1" force_save="1"/>
+                    <field name="partner_id" options="{'no_create':True}"/>
+                    <field name="remote_id"/>
+                    <field name="expected_name"/>
+                    <field name="replace_link"/>
+                </group>
+                <footer>
+                    <button name="action_link" type="object" string="Confirmar vínculo" class="btn-primary"
+                        confirm="Esta ficha recibirá los cambios y las bajas del contacto local. ¿Continuar?"/>
+                    <button special="cancel" string="Cancelar"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="settings_action" model="ir.actions.server">
+        <field name="name">Ajustes de Contactos</field>
+        <field name="model_id" ref="model_ocos_config"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_settings()</field>
+    </record>
+    <menuitem id="menu_ocos_config" name="Ajustes" parent="contacts.res_partner_menu_config"
+              groups="base.group_system" action="settings_action" sequence="1"/>
+</odoo>
