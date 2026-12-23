@@ -1,5 +1,6 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
+from ..daily_schedule import clock_minutes, next_daily
 from ..engine import Client, Issue, endpoint, error_text, guard, IDENTITY, PARTNER
 
 ADMIN = 'base.group_system'
@@ -25,11 +26,36 @@ class Config(models.Model):
     target_ids = fields.One2many('ocos.target', 'config_id', string='Odoos de destino')
     total = fields.Integer(compute='_count', string='Destinos habilitados')
     automatic = fields.Boolean('Sincronizar automáticamente')
-    interval = fields.Integer('Intervalo en minutos', default=60, required=True)
-    next_run = fields.Datetime('Próxima ejecución', readonly=True)
     runner_id = fields.Many2one('res.users', string='Ejecutar como', default=lambda s: s.env.user)
-    _sql_constraints = [('one_config', 'unique(company_id)', 'Ya hay ajustes para esta compañía.'),
-                        ('positive_time', 'CHECK("interval" >= 1)', 'El intervalo mínimo es un minuto.')]
+    daily_hour = fields.Float(
+        'Hora diaria', default=3.0, required=True,
+        help='Hora y minutos en la zona horaria del usuario de «Ejecutar como». '
+             'Si no tiene una zona configurada se usa Europe/Madrid.')
+    last_auto_at = fields.Datetime('Último envío automático encolado', readonly=True, copy=False)
+    next_run = fields.Datetime(
+        'Próxima ejecución', compute='_compute_next_run', store=True, readonly=True,
+        help='Odoo muestra la fecha en la zona horaria de quien consulta los ajustes.')
+    _sql_constraints = [('one_config', 'unique(company_id)', 'Ya hay ajustes para esta compañía.')]
+
+    @api.constrains('daily_hour')
+    def _check_daily_hour(self):
+        for rec in self:
+            try:
+                clock_minutes(rec.daily_hour)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from None
+
+    @api.depends('automatic', 'daily_hour', 'runner_id', 'runner_id.tz', 'last_auto_at')
+    def _compute_next_run(self):
+        now = fields.Datetime.now()
+        for rec in self:
+            if not rec.automatic or not rec.runner_id:
+                rec.next_run = False
+                continue
+            try:
+                rec.next_run = next_daily(now, rec.daily_hour, rec.runner_id.tz, rec.last_auto_at)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from None
 
     @api.depends('target_ids.enabled')
     def _count(self):
@@ -46,8 +72,6 @@ class Config(models.Model):
     def write(self, vals):
         if 'company_id' in vals and any(r.company_id.id != vals['company_id'] for r in self):
             raise UserError('La compañía de origen de estos ajustes es fija.')
-        if 'interval' in vals or 'automatic' in vals:
-            vals = dict(vals, next_run=False)
         return super().write(vals)
 
     @api.model

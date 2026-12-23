@@ -1,0 +1,22 @@
+# Opt-in HTTPS. Usage: docker compose -f docker-compose.yml -f docker-compose.https.yml up --build -d
+# Requires CONTROL_DOMAIN DNS -> this host, ports 80/443 reachable and SESSION_COOKIE_SECURE=true.
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CONTROL_DOMAIN: ${CONTROL_DOMAIN:?Indica CONTROL_DOMAIN en .env para HTTPS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web: { condition: service_healthy }
+    networks: [internal]
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,94 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: control
+      POSTGRES_USER: control
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configura POSTGRES_PASSWORD en .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U control -d control"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [internal]
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment: &backend_env
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: control
+      DB_USER: control
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Configura POSTGRES_PASSWORD en .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Configura ENCRYPTION_KEY}
+      ALLOWED_ODOO_HOSTS: ${ALLOWED_ODOO_HOSTS:-}
+      ALLOW_INSECURE_ODOO_HTTP: ${ALLOW_INSECURE_ODOO_HTTP:-false}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SIGNUP_INVITE_CODE: ${SIGNUP_INVITE_CODE:-}
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-900}
+      SYNC_STALE_SECONDS: ${SYNC_STALE_SECONDS:-1800}
+      MAX_SYNC_RECORDS: ${MAX_SYNC_RECORDS:-100000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_SSL: ${SMTP_SSL:-false}
+      SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-15}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
+      WEB_PUSH_ALLOWED_HOSTS: ${WEB_PUSH_ALLOWED_HOSTS:-fcm.googleapis.com,updates.push.services.mozilla.com,web.push.apple.com}
+      CALENDAR_REMINDER_GRACE_MINUTES: ${CALENDAR_REMINDER_GRACE_MINUTES:-20}
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready',timeout=4).read()"]
+      interval: 20s
+      timeout: 6s
+      retries: 5
+      start_period: 30s
+    networks: [internal]
+
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; p='/tmp/control_worker_heartbeat'; assert os.path.isfile(p) and time.time()-os.stat(p).st_mtime < 600"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    environment: *backend_env
+    depends_on:
+      db: { condition: service_healthy }
+      api: { condition: service_healthy }
+    networks: [internal]
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      BACKEND_INTERNAL_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 7s
+      retries: 3
+      start_period: 40s
+    networks: [internal]
+
+volumes:
+  postgres_data:
+networks:
+  internal:

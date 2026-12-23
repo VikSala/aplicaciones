@@ -2,7 +2,7 @@
 from unittest.mock import patch
 from lxml import etree
 from odoo.tests import TransactionCase, tagged
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from .. import engine as e
 from ..models.transfer import BASIC
 from .test_engine import Fake, contact
@@ -69,9 +69,68 @@ class TestContactsSync(TransactionCase):
             'db': 'other', 'login': 'sync', 'enabled': False})
         self.assertEqual(target.url, 'http://192.0.2.20:8069')
 
-    def execute_job(self, mode='single', preview=False):
+    def test_daily_pending_schedule(self):
+        from datetime import datetime
+        from odoo import fields
+        runner = self.env['ocos.run'].sudo()
+        self.env.user.tz = 'Europe/Madrid'
+        self.assertNotIn('interval', self.cfg._fields)
+        domain = [('company_id', '=', self.cfg.company_id.id), ('automatic', '=', True)]
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 6, 30)):
+            self.cfg.write(dict(automatic=True, runner_id=self.env.uid, daily_hour=8.5))
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 23, 7, 30))
+            runner._schedule()
+            self.assertFalse(runner.search_count(domain))
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 7, 30)):
+            runner.with_context(default_started=fields.Datetime.now())._schedule()
+            run = runner.search(domain)
+            self.assertEqual(len(run), 1)
+            self.assertEqual(run.mode, 'pending')
+            self.assertTrue(run.include_delete)
+            self.assertIn(self.target, run.job_ids.target_id)
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 7, 30))
+            run.state = 'done'
+            self.cfg.daily_hour = 10.25
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 9, 15))
+            runner._schedule()
+            self.assertEqual(runner.search_count(domain), 1)
+            self.cfg.automatic = False
+            self.assertFalse(self.cfg.next_run)
+
+    def test_daily_bad_time(self):
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.cfg.write(dict(daily_hour=24.0))
+
+    def test_wizard_scopes(self):
+        wizard = self.env['ocos.wizard']
+        self.assertEqual(list(dict(wizard.fields_get(['mode'])['mode']['selection'])),
+                         ['single', 'pending'])
+        self.assertEqual(wizard.default_get(['mode'])['mode'], 'single')
+        self.assertNotIn('preview', wizard._fields)
+        with self.assertRaises(UserError):
+            self.run_model._start(self.env.company.id, self.env.uid, self.target.ids, 'full')
+        with self.assertRaises(UserError):
+            self.run_model._start(self.env.company.id, self.env.uid, self.target.ids, 'single')
+
+    def test_retired_jobs_leave_pending_events_untouched(self):
+        events = self.events.search([('target_id', '=', self.target.id)])
+        self.assertTrue(events)
+        for mode, preview in [('full', False), ('single', True), ('pending', True)]:
+            run = self.run_model._start(self.env.company.id, self.env.uid, self.target.ids,
+                                      'single', pid=self.p.id)
+            run.write(dict(mode=mode, preview=preview))
+            run.job_ids._batch()
+            self.assertTrue(run.job_ids.done)
+            self.assertEqual(run.job_ids.skipped, 1)
+            self.assertFalse(self.remote.ops)
+            self.assertEqual(events.exists(), events)
+            run._finish()
+            with self.assertRaisesRegex(UserError, 'histórica'):
+                run.action_retry()
+
+    def execute_job(self, mode='single'):
         run = self.run_model._start(self.env.company.id, self.env.uid, self.target.ids,
-                                    mode, preview, True, self.p.id)
+                                   mode, pid=self.p.id if mode == 'single' else False)
         for _ in range(10):
             run.job_ids._batch()
             if run.job_ids.done:
@@ -89,17 +148,13 @@ class TestContactsSync(TransactionCase):
 
     def test_notes_are_plain_xmlrpc_strings(self):
         self.p.comment = '<p>Instalación</p>'
-        self.execute_job(preview=True)
-        self.assertFalse(self.remote.ops)
         self.execute_job()
         self.assertIs(type(self.remote.rows[e.PARTNER][0]['comment']), str)
         self.p.comment = '<p>Modificación</p>'
         self.execute_job()
         self.assertIn('Modificación', self.remote.rows[e.PARTNER][0]['comment'])
 
-    def test_preview_write_and_delete(self):
-        self.execute_job(preview=True)
-        self.assertFalse(self.remote.ops)
+    def test_write_and_delete(self):
         self.assertTrue(self.events.search_count([('source_id', '=', self.p.id)]))
         self.execute_job()
         self.assertEqual(len(self.remote.rows[e.PARTNER]), 1)
@@ -118,9 +173,6 @@ class TestContactsSync(TransactionCase):
         self.assertEqual(link.remote_id, 100)
         self.remote.rows[e.PARTNER] = [contact(88, name='Otro', vat=False, email=False)]
         self.remote.ops.clear()
-        self.assertEqual(self.execute_job(preview=True).job_ids.created, 1)
-        self.assertEqual(link.remote_id, 100)
-        self.assertFalse(self.remote.ops)
         self.assertEqual(self.execute_job().job_ids.created, 1)
         self.assertEqual(links.search(domain), link)
         self.assertEqual(link.remote_id, 101)
@@ -144,7 +196,7 @@ class TestContactsSync(TransactionCase):
 
     def test_retention(self):
         for _ in range(9):
-            self.execute_job(preview=True)
+            self.execute_job()
         self.assertEqual(self.run_model.search_count([('company_id', '=', self.env.company.id)]), 7)
 
     def test_missing_link_does_not_delete_by_vat(self):

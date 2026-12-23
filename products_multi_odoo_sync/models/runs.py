@@ -1,12 +1,11 @@
 import time
-from datetime import timedelta
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 from ..engine import TEMPLATE, error_text, Issue
 from .transfer import Transfer
 
-MODES = [('pending', 'Todos los cambios pendientes'), ('single', 'Solo el producto abierto'),
-         ('full', 'Sincronización completa')]
+MODES = [('single', 'Solo el producto abierto'),
+         ('pending', 'Todos los cambios pendientes')]
 STATUS = [('create', 'Alta'), ('update', 'Modificación'), ('delete', 'Eliminación'),
           ('archive', 'Archivo alternativo'), ('same', 'Sin cambios'), ('skip', 'Omitido'),
           ('error', 'Incidencia')]
@@ -22,12 +21,13 @@ class Wizard(models.TransientModel):
         domain=lambda s: [('company_id', '=', s.env.company.id), ('enabled', '=', True)],
         default=lambda s: s.env['opos.target'].search([
             ('company_id', '=', s.env.company.id), ('enabled', '=', True)]))
-    mode = fields.Selection(MODES, required=True, default='pending', string='Alcance')
-    preview = fields.Boolean('Simular sin escribir en destino', default=False)
+    mode = fields.Selection(MODES, required=True, default='single', string='Alcance')
     include_delete = fields.Boolean('Procesar eliminaciones', default=True)
 
     def action_start(self):
         self.ensure_one()
+        if not self.exists() or self.env.context.get('default_preview'):
+            raise UserError('Vuelva a abrir el asistente para confirmar el envío.')
         user, company = self.env.user, self.env.company
         if not self.env[TEMPLATE]._opos_authorized():
             raise AccessError('Se requiere crear y modificar productos.')
@@ -38,8 +38,8 @@ class Wizard(models.TransientModel):
         if not self.target_ids or any(t.company_id != company or not t.enabled for t in self.target_ids):
             raise UserError('Seleccione destinos habilitados de la compañía actual.')
         run = self.env['opos.run'].sudo().with_context({})._start(
-            company.id, user.id, self.target_ids.ids, self.mode, self.preview,
-            self.include_delete, self.template_id.id)
+            company.id, user.id, self.target_ids.ids, self.mode,
+            delete=self.include_delete, pid=self.template_id.id)
         self.env.ref(CRON).sudo()._trigger()
         return dict(type='ir.actions.act_window', res_model='opos.run', res_id=run.id,
                     view_mode='form', target='current', name='Historial de sincronización')
@@ -55,10 +55,11 @@ class Run(models.Model):
     finished = fields.Datetime('Fin')
     company_id = fields.Many2one('res.company', required=True, index=True)
     user_id = fields.Many2one('res.users', required=True, string='Solicitante')
-    # Keep old history readable without offering the retired operation in the wizard.
-    mode = fields.Selection(MODES + [('optima', 'Tarifa de Óptima (histórico)')],
+    # Retired operations are readable only in the history.
+    mode = fields.Selection(MODES + [('full', 'Envío completo (histórico)'),
+                                     ('optima', 'Tarifa de Óptima (histórico)')],
                             required=True, readonly=True, string='Alcance')
-    preview = fields.Boolean('Simulación')
+    preview = fields.Boolean('Simulación anterior', readonly=True)
     include_delete = fields.Boolean('Procesar eliminaciones')
     source_id = fields.Integer()
     automatic = fields.Boolean('Automática')
@@ -74,15 +75,18 @@ class Run(models.Model):
         """)
 
     @api.model
-    def _start(self, company, user, targets, mode='pending', preview=False, delete=True,
+    def _start(self, company, user, targets, mode='pending', *, delete=True,
                pid=False, automatic=False):
         if mode not in dict(MODES):
             raise UserError('Este alcance ya no está disponible.')
+        if mode == 'single' and not pid:
+            raise UserError('Seleccione una sola ficha para el envío individual.')
         self.env.cr.execute('SELECT pg_advisory_xact_lock(%s, %s)', (730142, company))
         if self.search_count([('company_id', '=', company), ('state', 'in', ('queued', 'running'))]):
             raise UserError('Ya hay una sincronización pendiente en esta compañía.')
-        return self.create(dict(company_id=company, user_id=user, mode=mode, preview=preview,
-            include_delete=delete, source_id=pid, automatic=automatic,
+        return self.create(dict(company_id=company, user_id=user, mode=mode, preview=False,
+            include_delete=delete and mode == 'pending',
+            source_id=pid if mode == 'single' else False, automatic=automatic,
             job_ids=[fields.Command.create({'target_id': i}) for i in targets]))
 
     @api.model
@@ -90,16 +94,26 @@ class Run(models.Model):
         now = fields.Datetime.now()
         for cfg in self.env['opos.config'].search([('automatic', '=', True),
                 '|', ('next_run', '=', False), ('next_run', '<=', now)]):
-            targets = cfg.target_ids.filtered('enabled')
-            if not targets or not cfg.runner_id or self.search_count([
-                    ('company_id', '=', cfg.company_id.id), ('state', 'in', ['queued', 'running'])]):
+            if not cfg.next_run:
+                # Missing schedules must never cause an immediate send on activation.
+                cfg._compute_next_run()
                 continue
+            if self.search_count([('company_id', '=', cfg.company_id.id),
+                                  ('state', 'in', ['queued', 'running'])]):
+                # Keep the due slot until the current job finishes.
+                continue
+            targets = cfg.target_ids.filtered('enabled')
             domain = [('target_id', 'in', targets.ids)]
             if cfg.user_ids:
                 domain.append(('author_id', 'in', cfg.user_ids.ids))
-            if self.env['opos.event'].search_count(domain):
-                self._start(cfg.company_id.id, cfg.runner_id.id, targets.ids, automatic=True)
-            cfg.next_run = now + timedelta(minutes=cfg.interval)
+            if targets and cfg.runner_id and self.env['opos.event'].search_count(domain, limit=1):
+                run = self._start(cfg.company_id.id, cfg.runner_id.id, targets.ids,
+                                  mode='pending', delete=True, automatic=True)
+                # Recomputes next_run in the same transaction, also after a late start.
+                cfg.last_auto_at = run.started
+            else:
+                # Advance even on quiet days, without creating an empty history entry.
+                cfg._compute_next_run()
 
     @api.model
     def _cron(self):
@@ -122,15 +136,18 @@ class Run(models.Model):
             service.env.ref(CRON)._trigger()
 
     def _finish(self):
-        bad = any(j.errors for j in self.job_ids)
+        retired = self.preview or self.mode not in dict(MODES)
+        bad = retired or any(j.errors for j in self.job_ids)
         self.write({'state': 'warning' if bad else 'done', 'finished': fields.Datetime.now()})
         stale = self.search([('company_id', '=', self.company_id.id),
                              ('state', 'in', ['done', 'warning'])], offset=7)
         stale.unlink()
         message = ('Revise las incidencias en Inventario → Sincronización de productos → Historial.'
                    if bad else 'Proceso completado. Consulte el historial en Inventario.')
+        if retired:
+            message = 'Operación retirada. Se han omitido los lotes pendientes de esta ejecución.'
         self.env['bus.bus']._sendone(self.user_id.partner_id, 'simple_notification', {
-            'title': 'Simulación de productos' if self.preview else 'Actualizar Odoos: Productos',
+            'title': 'Actualizar Odoos: Productos',
             'message': message, 'type': 'warning' if bad else 'success', 'sticky': bad})
 
     def action_retry(self):
@@ -138,14 +155,14 @@ class Run(models.Model):
         self.check_access('read')
         if self.company_id != self.env.company or not self.env[TEMPLATE]._opos_authorized():
             raise AccessError('Revise la compañía activa y sus permisos.')
-        if self.mode not in dict(MODES):
-            raise UserError('Esta operación histórica ya no está disponible.')
+        if self.preview or self.mode not in dict(MODES):
+            raise UserError('Esta operación histórica ya no se puede reintentar.')
         targets = self.job_ids.filtered('errors').mapped('target_id').filtered('enabled')
         if not targets:
             raise UserError('No hay destinos habilitados con errores.')
         return dict(type='ir.actions.act_window', res_model='opos.wizard', view_mode='form',
             name='Reintentar destinos con incidencias', target='new',
-            context=dict(default_mode=self.mode, default_preview=self.preview,
+            context=dict(default_mode=self.mode,
                          default_include_delete=self.include_delete,
                          default_template_id=self.source_id or False,
                          default_target_ids=[fields.Command.set(targets.ids)]))
@@ -160,7 +177,6 @@ class Job(models.Model):
     target_id = fields.Many2one('opos.target', required=True, ondelete='restrict', string='Destino')
     done = fields.Boolean('Finalizado')
     last_id = fields.Integer()
-    deletions = fields.Boolean()
     created = fields.Integer('Altas')
     updated = fields.Integer('Cambios')
     deleted = fields.Integer('Eliminados')
@@ -190,8 +206,8 @@ class Job(models.Model):
 
     def _batch(self):
         run, dest = self.run_id, self.target_id
-        if run.mode not in dict(MODES):
-            self._record(run.source_id, 'skip', 'Operación retirada. No se han enviado cambios.')
+        if run.preview or run.mode not in dict(MODES):
+            self._record(run.source_id, 'skip', 'Operación retirada. Se ha omitido este lote.')
             self.done = True
             return
         if not dest.enabled or dest.company_id != run.company_id:
@@ -202,23 +218,15 @@ class Job(models.Model):
         limit = 25
         if run.mode == 'single':
             ids = [run.source_id]
-        elif run.mode == 'full' and not self.deletions:
-            ids = local.search([('id', '>', self.last_id), ('company_id', 'in',
-                               [False, run.company_id.id])], order='id', limit=limit).ids
-            if not ids and run.include_delete:
-                self.write({'deletions': True, 'last_id': 0})
-                return
         else:
             domain = [('target_id', '=', dest.id), ('source_id', '>', self.last_id)]
-            if self.deletions:
-                domain.append(('removed', '=', True))
             if authors:
                 domain.append(('author_id', 'in', authors))
             ids = list(dict.fromkeys(events.search(domain, order='source_id, id', limit=limit)
                                      .mapped('source_id')))
         if not ids:
             self.done = True
-            if not run.preview and not self.errors:
+            if not self.errors:
                 dest.last_ok = fields.Datetime.now()
             return
         svc = None
@@ -231,16 +239,13 @@ class Job(models.Model):
                 self._record(pid, 'skip', 'Baja excluida del envío.')
             elif not deleted and not product:
                 self._record(pid, 'skip', 'Ficha ausente sin baja explícita. No se toca el destino.')
-                if not run.preview:
-                    batch.unlink()
+                batch.unlink()
             elif authors and (batch[-1].author_id if batch else product.sudo().write_uid.id) not in authors:
                 self._record(pid, 'skip', 'Último autor fuera del filtro.')
-                if not run.preview:
-                    batch[:-1].unlink()
+                batch[:-1].unlink()
             elif product and not product._opos_allowed(run.company_id):
                 self._record(pid, 'skip', 'Producto de otra compañía.')
-                if not run.preview:
-                    batch.unlink()
+                batch.unlink()
             else:
                 if svc is None:
                     svc = Transfer(self, local)
@@ -256,16 +261,15 @@ class Job(models.Model):
                 except Exception as exc:
                     result = ('error', error_text(exc))
                 self._record(pid, *result, sku=svc.label)
-                if not run.preview:
-                    if result[0] != 'error':
-                        batch.unlink()
-                    elif not batch and product:
-                        events.create(dict(target_id=dest.id, source_id=pid,
-                                           author_id=product.sudo().write_uid.id, removed=False))
+                if result[0] != 'error':
+                    batch.unlink()
+                elif not batch and product:
+                    events.create(dict(target_id=dest.id, source_id=pid,
+                                       author_id=product.sudo().write_uid.id, removed=False))
             self.last_id = pid
             if run.mode == 'single':
                 self.done = True
-                if not run.preview and not self.errors:
+                if not self.errors:
                     dest.last_ok = fields.Datetime.now()
                 break
             if time.monotonic() - start > 10:

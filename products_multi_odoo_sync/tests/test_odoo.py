@@ -2,7 +2,7 @@
 from unittest.mock import patch
 from lxml import etree
 from odoo.tests import TransactionCase, tagged
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from ..models.transfer import snapshot
 from .test_catalog import Remote
 
@@ -76,9 +76,68 @@ class TestProductsSync(TransactionCase):
             'db': 'other', 'login': 'sync', 'enabled': False})
         self.assertEqual(target.url, 'http://192.0.2.20:8069')
 
-    def execute_job(self, mode='single', preview=False):
-        run = self.runner._start(self.env.company.id,self.env.uid,self.target.ids,mode,
-                                 preview,True,self.p.id)
+    def test_daily_pending_schedule(self):
+        from datetime import datetime
+        from odoo import fields
+        runner = self.env['opos.run'].sudo()
+        self.env.user.tz = 'Europe/Madrid'
+        self.assertNotIn('interval', self.cfg._fields)
+        domain = [('company_id', '=', self.cfg.company_id.id), ('automatic', '=', True)]
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 6, 30)):
+            self.cfg.write(dict(automatic=True, runner_id=self.env.uid, daily_hour=8.5))
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 23, 7, 30))
+            runner._schedule()
+            self.assertFalse(runner.search_count(domain))
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 7, 30)):
+            runner.with_context(default_started=fields.Datetime.now())._schedule()
+            run = runner.search(domain)
+            self.assertEqual(len(run), 1)
+            self.assertEqual(run.mode, 'pending')
+            self.assertTrue(run.include_delete)
+            self.assertIn(self.target, run.job_ids.target_id)
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 7, 30))
+            run.state = 'done'
+            self.cfg.daily_hour = 10.25
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 9, 15))
+            runner._schedule()
+            self.assertEqual(runner.search_count(domain), 1)
+            self.cfg.automatic = False
+            self.assertFalse(self.cfg.next_run)
+
+    def test_daily_bad_time(self):
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.cfg.write(dict(daily_hour=24.0))
+
+    def test_wizard_scopes(self):
+        wizard = self.env['opos.wizard']
+        self.assertEqual(list(dict(wizard.fields_get(['mode'])['mode']['selection'])),
+                         ['single', 'pending'])
+        self.assertEqual(wizard.default_get(['mode'])['mode'], 'single')
+        self.assertNotIn('preview', wizard._fields)
+        with self.assertRaises(UserError):
+            self.runner._start(self.env.company.id, self.env.uid, self.target.ids, 'full')
+        with self.assertRaises(UserError):
+            self.runner._start(self.env.company.id, self.env.uid, self.target.ids, 'single')
+
+    def test_retired_jobs_leave_pending_events_untouched(self):
+        events = self.events.search([('target_id', '=', self.target.id)])
+        self.assertTrue(events)
+        for mode, preview in [('full', False), ('single', True), ('pending', True), ('optima', False)]:
+            run = self.runner._start(self.env.company.id, self.env.uid, self.target.ids,
+                                      'single', pid=self.p.id)
+            run.write(dict(mode=mode, preview=preview))
+            run.job_ids._batch()
+            self.assertTrue(run.job_ids.done)
+            self.assertEqual(run.job_ids.skipped, 1)
+            self.assertFalse(self.remote.ops)
+            self.assertEqual(events.exists(), events)
+            run._finish()
+            with self.assertRaisesRegex(UserError, 'histórica'):
+                run.action_retry()
+
+    def execute_job(self, mode='single'):
+        run = self.runner._start(self.env.company.id, self.env.uid, self.target.ids,
+                                   mode, pid=self.p.id if mode == 'single' else False)
         for _ in range(12):
             run.job_ids._batch()
             if run.job_ids.done:
@@ -95,8 +154,6 @@ class TestProductsSync(TransactionCase):
         self.assertTrue(self.target._optima_enabled())
         self.remote.add('res.partner', id=780, active=True, name=OPTIMA, company_id=False)
         self.remote.db['res.currency'][0]['name'] = self.remote.currency
-        self.execute_job(preview=True)
-        self.assertFalse(self.remote.ops)
         self.execute_job()
         lines = self.remote.db['product.supplierinfo']
         self.assertEqual(len(lines), 1)
@@ -120,9 +177,6 @@ class TestProductsSync(TransactionCase):
             self.remote.db[model].clear()
             self.remote.add(model, id=90, product_tmpl_id=90, default_code='other')
         self.remote.ops.clear()
-        self.assertEqual(self.execute_job(preview=True).job_ids.created, 1)
-        self.assertFalse(self.remote.ops)
-        self.assertEqual(link.remote_id, 100)
         self.assertEqual(self.execute_job().job_ids.created, 1)
         self.assertEqual(links.search(domain), link)
         self.assertEqual(link.remote_id, 101)
@@ -140,19 +194,6 @@ class TestProductsSync(TransactionCase):
         self.assertFalse(other._optima_enabled())
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.cfg.optima_excluded_domain = 'https://b2b.optimaluz.com/path'
-
-    def test_retired_operation_cannot_consume_pending_events(self):
-        modes = self.env['opos.wizard'].fields_get(['mode'])['mode']['selection']
-        self.assertEqual(set(dict(modes)), {'pending', 'single', 'full'})
-        run = self.runner._start(self.env.company.id, self.env.uid, self.target.ids,
-                                 'single', pid=self.p.id)
-        run.mode = 'optima'  # Simulate a queued run from an earlier release.
-        events = self.events.search([('target_id', '=', self.target.id)])
-        run.job_ids._batch()
-        self.assertTrue(run.job_ids.done)
-        self.assertEqual(run.job_ids.skipped, 1)
-        self.assertFalse(self.remote.ops)
-        self.assertEqual(events.exists(), events)
 
     def test_vendor_match_settings(self):
         partner = self.env['res.partner'].create({'name': 'Proveedor de prueba'})
@@ -207,8 +248,8 @@ class TestProductsSync(TransactionCase):
     def test_pending_and_retention(self):
         self.p.product_variant_id.write({'default_code':'PRUEBA-002'})
         for _ in range(8):
-            self.execute_job(preview=True)
-        self.assertFalse(self.remote.ops)
+            self.execute_job()
+        self.p.product_variant_id.write({'default_code': 'PRUEBA-003'})
         self.assertEqual(self.runner.search_count([('company_id','=',self.env.company.id)]),7)
         self.assertTrue(self.events.search_count([('source_id','=',self.p.id)]))
 

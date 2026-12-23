@@ -1,0 +1,109 @@
+<odoo>
+    <record id="connection_form" model="ir.ui.view">
+        <field name="name">ocu.connection.form</field>
+        <field name="model">ocu.connection</field>
+        <field name="arch" type="xml">
+            <form string="Conexión comercial" duplicate="0">
+                <sheet>
+                    <group>
+                        <group string="Odoo">
+                            <field name="name"/>
+                            <field name="role"/>
+                            <field name="url" required="enabled and role == 'target'" placeholder="https://odoo.ejemplo.es"/>
+                            <field name="db" required="enabled and url"/>
+                            <field name="remote_company"/>
+                            <field name="enabled"/>
+                        </group>
+                        <group string="Acceso">
+                            <field name="login" required="enabled and url"/>
+                            <field name="password" password="True" placeholder="En blanco conserva la contraseña"/>
+                            <field name="has_key"/>
+                        </group>
+                    </group>
+                    <p invisible="role != 'legacy'">Solo se suman productos activos con stock positivo en la compañía indicada. Deje la URL vacía para omitir Odoo 16.</p>
+                    <p invisible="role != 'ose'">Se lee el stock de OSE y se guarda allí el stock local combinado. Con la URL vacía se utiliza este Odoo.</p>
+                    <p invisible="role != 'target'">Este destino recibe los cambios comerciales para las referencias que ya tiene.</p>
+                    <p class="text-muted">Si cambia el servidor, la base o el usuario, vuelva a introducir la contraseña. Utilice HTTPS en Internet.</p>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="config_form" model="ir.ui.view">
+        <field name="name">ocu.config.form</field>
+        <field name="model">ocu.config</field>
+        <field name="arch" type="xml">
+            <form string="Actualizar Información Comercial" create="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_update" string="Actualizar" type="object" class="btn-primary" icon="fa-refresh"
+                            invisible="state in ('queued','preparing','running')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="ready,preparing,running,done"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Información comercial</h1>
+                        <field name="company_id" readonly="1" options="{'no_open': True}"/>
+                    </div>
+                    <div class="alert alert-info mt-3" role="alert" invisible="state not in ('queued','preparing','running')">
+                        El proceso continúa en segundo plano. Puede cerrar esta página o recargarla para ver el avance.
+                    </div>
+                    <group string="Documentos Excel">
+                        <group>
+                            <field name="stock_name" invisible="1"/>
+                            <field name="stock" filename="stock_name" options="{'accepted_file_extensions': '.xlsx'}"
+                                   readonly="state in ('queued','preparing','running')" help="Stock completo con cabeceras en la tercera fila."/>
+                            <field name="measures_name" invisible="1"/>
+                            <field name="measures" filename="measures_name" options="{'accepted_file_extensions': '.xlsx'}"
+                                   readonly="state in ('queued','preparing','running')"/>
+                        </group>
+                        <group>
+                            <field name="page_name" invisible="1"/>
+                            <field name="page" filename="page_name" options="{'accepted_file_extensions': '.xlsx'}"
+                                   readonly="state in ('queued','preparing','running')"/>
+                            <field name="scraped_name" invisible="1"/>
+                            <field name="scraped" filename="scraped_name" options="{'accepted_file_extensions': '.xlsx'}"
+                                   readonly="state in ('queued','preparing','running')" help="Hoja ES con SKU y Categoría."/>
+                        </group>
+                    </group>
+                    <p class="text-muted">Puede sustituir un archivo y conservar los otros tres. El nombre del archivo puede cambiar.</p>
+                    <notebook>
+                        <page string="Resultado" name="result_page">
+                            <p invisible="state != 'ready'">Adjunte los cuatro libros y pulse Actualizar. El proceso generará Excel_Base.xlsx.</p>
+                            <group invisible="not started">
+                                <field name="started"/>
+                                <field name="requester_id" options="{'no_open': True}"/>
+                                <field name="result_name" invisible="1"/>
+                                <field name="result" string="Último Excel completado" filename="result_name" invisible="not result"/>
+                            </group>
+                            <field name="summary" nolabel="1" class="text-break" invisible="not summary"/>
+                        </page>
+                        <page string="Conexiones" name="connections" groups="base.group_system">
+                            <p>Este Odoo se actualiza siempre. Si OSE está aquí, no añada una conexión para OSE. Odoo 16 es opcional.</p>
+                            <field name="connection_ids" nolabel="1" context="{'form_view_ref':'stock_commercial_update.connection_form'}"
+                                   readonly="state in ('queued','preparing','running')">
+                                <list>
+                                    <field name="enabled"/>
+                                    <field name="name"/>
+                                    <field name="role"/>
+                                    <field name="url"/>
+                                    <field name="db"/>
+                                    <field name="remote_company"/>
+                                    <button name="action_test" string="Probar conexión" type="object" icon="fa-plug" invisible="not id or not url"/>
+                                </list>
+                            </field>
+                            <p class="text-muted">Guarde los cambios antes de probar una conexión. Solo se usan las líneas habilitadas con URL.</p>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="open_commercial" model="ir.actions.server">
+        <field name="name">Actualizar Información Comercial</field>
+        <field name="model_id" ref="model_ocu_config"/>
+        <field name="state">code</field>
+        <field name="code">action = model.open_config()</field>
+    </record>
+    <menuitem id="menu_commercial" name="Actualizar Información Comercial" parent="stock.menu_stock_config_settings"
+              groups="stock.group_stock_manager" action="open_commercial" sequence="95"/>
+</odoo>

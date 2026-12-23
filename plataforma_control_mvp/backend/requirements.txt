@@ -1,0 +1,12 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+SQLAlchemy==2.0.40
+psycopg2-binary==2.9.10
+cryptography==50.0.2
+argon2-cffi==23.1.0
+pydantic==2.11.4
+pydantic-settings==2.8.1
+email-validator==2.2.0
+pytest==8.3.5
+httpx==0.28.1
+pywebpush==2.5.0

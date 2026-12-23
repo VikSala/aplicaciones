@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ocu_config,ocu.config,model_ocu_config,stock.group_stock_manager,1,1,1,0
+access_ocu_connection,ocu.connection,model_ocu_connection,base.group_system,1,1,1,1

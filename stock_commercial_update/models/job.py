@@ -1,0 +1,193 @@
+import base64
+import time
+
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, UserError
+
+from .configuration import CRON, MANAGER
+from .. import commercial, workbook
+from ..backend import Backend
+from ..rpc import Issue, reason
+
+ATTACHMENT_ID = 433695
+
+
+class Job(models.Model):
+    _name = 'ocu.job'
+    _description = 'Proceso privado de actualización comercial'
+
+    config_id = fields.Many2one('ocu.config', required=True, index=True, ondelete='cascade')
+    dataset = fields.Json()
+    work = fields.Json(default=list)
+    position = fields.Integer(default=0)
+    offset = fields.Integer(default=0)
+    image = fields.Binary(attachment=False)
+    report = fields.Binary(attachment=False)
+    notes = fields.Text()
+    _sql_constraints = [('one_job', 'unique(config_id)', 'Ya hay un proceso en curso.')]
+
+    def _active_config(self):
+        cfg = self.config_id
+        user = cfg.requester_id
+        if not user.active or cfg.company_id not in user.company_ids:
+            raise Issue('El solicitante ya no tiene acceso a la compañía.')
+        cfg = cfg.with_user(user).with_context({}, allowed_company_ids=[cfg.company_id.id], bin_size=False)
+        if not cfg.env.user.has_group(MANAGER):
+            raise Issue('El solicitante ya no es responsable de Inventario.')
+        cfg.check_access('write')
+        return cfg
+
+    def _db(self, cfg, cid):
+        if not cid:
+            return Backend(env=cfg.env, company=cfg.company_id.id)
+        conn = self.env['ocu.connection'].browse(cid).exists()
+        if not conn or conn.config_id != self.config_id or not conn.enabled or not conn.url:
+            raise Issue('La conexión de la ejecución ha cambiado.')
+        return conn._backend()
+
+    def _source(self, cfg):
+        files = workbook.parse(cfg._documents())
+        connections = self.config_id.connection_ids.filtered(lambda r: r.enabled and r.url)
+        ose = connections.filtered(lambda r: r.role == 'ose')
+        legacy = connections.filtered(lambda r: r.role == 'legacy')
+        targets = connections.filtered(lambda r: r.role == 'target')
+        def key(conn):
+            return (conn.url, conn.db, conn.remote_company)
+        if len(set(map(key, targets))) != len(targets):
+            raise Issue('Hay destinos repetidos. Revise las conexiones.')
+        if legacy and any(key(c)[:2] == key(legacy)[:2] for c in targets | ose):
+            raise Issue('Odoo 16 debe ser una fuente independiente de solo lectura.')
+        base = self.env['ir.config_parameter'].get_param('web.base.url', '').rstrip('/').lower()
+        if any(c.url == base and c.db == self.env.cr.dbname for c in connections):
+            raise Issue('La base actual ya está incluida. Quite la conexión que apunta a este Odoo.')
+        try:
+            quantities = self._db(cfg, ose.id if ose else 0).stock('OSE')
+        except Exception as exc:
+            raise Issue('OSE · ' + reason(exc)) from None
+        extra = {}
+        if legacy:
+            try:
+                extra = self._db(cfg, legacy.id).stock('Odoo 16', quantities)
+            except Exception as exc:
+                raise Issue('Odoo 16 · ' + reason(exc)) from None
+        total = commercial.quantities(quantities, extra)
+        result = workbook.classify(files, total)
+        xlsx = workbook.report(files, result)
+        summary = [f"Stock proveedor · {len(files['stock'])} referencias. OSE · {len(total)}. "
+                   + (f'Odoo 16 · {len(extra)} referencias activas con stock positivo.' if legacy else 'Odoo 16 omitido.'),
+                   ' · '.join(f"{key} {len(result['columns'][key])}" for key in ('VS', 'VN', 'VD', 'VZ'))]
+        if result['conflicts']:
+            summary.append(f"Sin cambio de prefijo por conflicto ({len(result['conflicts'])}) · "
+                           + ', '.join(result['conflicts'][:15]))
+        work = [dict(cid=0, label='Odoo actual', only_local=False)]
+        if ose and not any(key(c) == key(ose) for c in targets):
+            work.append(dict(cid=ose.id, label=ose.name, only_local=True))
+        work += [dict(cid=conn.id, label=conn.name, only_local=False) for conn in targets]
+        result.pop('columns')
+        result.pop('conflicts')
+        result['upcoming'] = sorted(result['upcoming'])
+        self.write(dict(dataset=result, report=base64.b64encode(xlsx), work=work, notes='\n'.join(summary)))
+        cfg._status(state='preparing', summary=self.notes + '\nComprobando los destinos.')
+
+    def _load_image(self, cfg):
+        attachment = cfg.env['ir.attachment'].browse(ATTACHMENT_ID).exists()
+        if (not attachment or attachment.type != 'binary'
+                or not (attachment.mimetype or '').startswith('image/') or not attachment.datas):
+            raise Issue(f'No se encuentra una imagen accesible en /web/content/{ATTACHMENT_ID}. '
+                        'Se necesita para los nuevos VZ.')
+        return attachment.datas
+
+    def _prepare(self, cfg):
+        work = list(self.work)
+        current = dict(work[self.position])
+        try:
+            db = self._db(cfg, current['cid'])
+            data = dict(self.dataset)
+            data['upcoming'] = set(data['upcoming'])
+            plan, skipped = commercial.prepare(db, data, current['only_local'])
+            if any(row['icon'] for row in plan) and not self.image:
+                self.image = self._load_image(cfg)
+        except AccessError:
+            raise Issue(current['label'] + ' · Acceso denegado a productos o a la imagen 433695.') from None
+        except Exception as exc:
+            raise Issue(current['label'] + ' · ' + reason(exc)) from None
+        current.update(plan=plan, company=db.company)
+        work[self.position] = current
+        label = current['label'] + (' (solo stock local)' if current['only_local'] else '')
+        notes = self.notes + f"\n{label} · {sum(len(a['ids']) for a in plan)} registros con cambios."
+        if skipped:
+            notes += f" Plantillas omitidas por variantes incompatibles ({len(skipped)}) · " + ', '.join(skipped[:15])
+        complete = self.position + 1 == len(work)
+        self.write(dict(work=work, notes=notes, position=0 if complete else self.position + 1))
+        if complete:
+            self.dataset = False
+        cfg._status(state='running' if complete else 'preparing', summary=notes)
+
+    def _apply(self, cfg):
+        current = self.work[self.position]
+        plan = current['plan']
+        label = current['label']
+        start = time.monotonic()
+        index = self.offset
+        step = None
+        try:
+            if index < len(plan):
+                db = self._db(cfg, current['cid'])
+                if db.company != current['company']:
+                    raise Issue('Ha cambiado la compañía del usuario técnico.')
+                image = self.image.decode('ascii') if self.image else None
+                while index < len(plan) and index - self.offset < 100:
+                    step = plan[index]
+                    commercial.apply(db, step, image)
+                    index += 1
+                    if time.monotonic() - start > 12:
+                        break
+        except Exception as exc:
+            where = f" · {step['model']} ID {step['ids'][:5]} · {', '.join(step['values'])}" if step else ''
+            raise Issue(label + where + ' · ' + reason(exc)) from None
+        if index < len(plan):
+            self.offset = index
+            cfg._status(summary=self.notes + f'\n{label} · Lote {index} de {len(plan)}.')
+            return False
+        self.write(dict(position=self.position + 1, offset=0, notes=self.notes + f'\n{label} · Finalizado.'))
+        if self.position == len(self.work):
+            cfg._status(state='done', summary=self.notes, result=self.report, result_name='Excel_Base.xlsx')
+            return True
+        cfg._status(summary=self.notes)
+        return False
+
+    @api.model
+    def _cron(self):
+        service = self.sudo().with_context({}, bin_size=False)
+        self.env.cr.execute('SELECT id FROM ocu_job ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED')
+        row = self.env.cr.fetchone()
+        if not row:
+            return
+        job = service.browse(row[0])
+        done = False
+        try:
+            with self.env.cr.savepoint():
+                cfg = job._active_config()
+                if cfg.state == 'queued':
+                    job._source(cfg)
+                elif cfg.state == 'preparing':
+                    job._prepare(cfg)
+                elif cfg.state == 'running':
+                    done = job._apply(cfg)
+                else:
+                    done = True
+        except Exception as exc:
+            cfg = job.config_id
+            detail = reason(exc)
+            if isinstance(exc, (AccessError, UserError)):
+                detail = 'Revise los permisos de lectura y escritura del solicitante. ' + detail
+            if cfg.state == 'running':
+                detail += ' Puede haber cambios parciales. Revise el destino antes de volver a actualizar.'
+            else:
+                detail += ' No se han enviado cambios.'
+            cfg._status(state='error', summary=(job.notes or '') + '\n' + detail)
+            done = True
+        if done:
+            job.unlink()
+        if service.search_count([]):
+            self.env.ref(CRON).sudo()._trigger()

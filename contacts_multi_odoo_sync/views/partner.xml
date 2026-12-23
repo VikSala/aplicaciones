@@ -34,21 +34,26 @@
         <field name="arch" type="xml">
             <form>
                 <group>
-                    <field name="target_ids" widget="many2many_checkboxes"/>
-                    <field name="mode" widget="radio"/>
-                    <field name="partner_id" invisible="mode != 'single'" force_save="1"/>
-                    <field name="include_delete" invisible="mode == 'single'"/>
-                    <field name="preview"/>
+                    <group string="Alcance">
+                        <field name="mode" widget="radio" nolabel="1" colspan="2"/>
+                        <field name="partner_id" string="Contacto" force_save="1"
+                               invisible="mode != 'single' or not partner_id"/>
+                        <field name="include_delete" invisible="mode != 'pending'"/>
+                    </group>
+                    <group string="Destinos">
+                        <field name="target_ids" widget="many2many_checkboxes" nolabel="1" colspan="2"/>
+                    </group>
                 </group>
-                <div class="alert alert-warning" role="alert" invisible="preview or not include_delete or mode == 'single'">
-                    Las bajas explícitas de contactos vinculados intentarán eliminar la ficha remota. Si el destino rechaza el borrado se intentará archivar.
+                <div class="alert alert-info" role="alert" invisible="mode != 'single' or partner_id">
+                    Para enviar un solo contacto, abra su ficha o seleccione una única fila en la lista.
                 </div>
-                <div class="alert alert-info" role="alert" invisible="not preview">
-                    La simulación no escribe en los destinos ni consume cambios pendientes.
+                <div class="alert alert-warning" role="alert" invisible="mode != 'pending' or not include_delete">
+                    Se intentarán eliminar en destino los contactos vinculados que se hayan borrado en origen.
+                    Si el destino impide eliminarlos, se intentará archivarlos.
                 </div>
                 <footer>
-                    <button name="action_start" type="object" string="Simular" class="btn-primary" invisible="not preview"/>
-                    <button name="action_start" type="object" string="Sincronizar" class="btn-primary" invisible="preview"/>
+                    <button name="action_start" type="object" string="Sincronizar" class="btn-primary"
+                            invisible="mode == 'single' and not partner_id"/>
                     <button special="cancel" string="Cancelar"/>
                 </footer>
             </form>

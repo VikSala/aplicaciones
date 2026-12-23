@@ -54,7 +54,7 @@
                         <group string="Programación">
                             <field name="automatic"/>
                             <field name="runner_id" invisible="not automatic" required="automatic" domain="[('share','=',False)]" options="{'no_create':True}"/>
-                            <field name="interval" invisible="not automatic"/>
+                            <field name="daily_hour" widget="float_time" invisible="not automatic"/>
                             <field name="next_run" invisible="not automatic"/>
                         </group>
                     </group>
@@ -74,7 +74,8 @@
                         </list>
                     </field>
                     <div class="alert alert-warning" role="alert" invisible="not automatic">
-                        La programación incluye las bajas vinculadas. Si Odoo rechaza su eliminación, se intentará archivarlas.
+                        Cada día se procesan <strong>todos los cambios pendientes</strong> a la hora del usuario de «Ejecutar como».
+                        Se incluyen las bajas vinculadas. Si Odoo rechaza su eliminación, se intentará archivarlas.
                     </div>
                 </sheet>
             </form>

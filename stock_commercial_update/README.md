@@ -1,0 +1,59 @@
+# Actualizar Información Comercial
+
+**Odoo 18 Community · 18.0.1.0.1**
+
+Instale `stock_commercial_update` solo en el servidor desde el que se inicia el proceso. La compañía activa conserva sus propios Excel y conexiones. Cada ejecución se solicita con **Actualizar** en **Inventario → Configuración → Actualizar Información Comercial**.
+
+## Instalación y primera prueba
+
+1. Descomprima la carpeta en una ruta de complementos de Odoo. El entorno de Python que ejecuta Odoo debe disponer de `openpyxl`. El módulo depende de `stock`, `product_brand` y `website_sale_stock`.
+2. Reinicie Odoo, actualice la lista de aplicaciones y busque el nombre técnico sin el filtro de aplicaciones. Instale el módulo en una copia de pruebas. Compruebe que hay un trabajador de cron operativo y que Español de España está activo.
+3. El responsable de Inventario puede cargar los libros y solicitar el proceso. Para editar las conexiones también se necesita acceso a Ajustes. Se respetan los permisos locales de quien solicita la ejecución y los permisos del usuario técnico de cada Odoo.
+4. Use únicamente conexiones de prueba al validar una copia. Compruebe los campos personalizados y la imagen. Si el módulo de sincronización de Productos está activo, las escrituras locales pueden generar cambios pendientes para sus propios destinos. Revise su programación para evitar envíos reales o duplicados.
+5. Cargue los cuatro libros de una misma campaña. Guarde la configuración. Pulse **Probar conexión** en las líneas remotas y después **Actualizar**. Las pruebas de conexión comprueban lecturas y campos, no efectúan escrituras.
+6. La acción planificada procesa los lotes en segundo plano. Puede cerrar la ventana y volver a entrar o recargar para ver el estado. Los documentos y conexiones quedan bloqueados durante la ejecución. El cron solo procesa solicitudes en cola.
+7. Revise **Resultado** y descargue el último `Excel_Base.xlsx` completado. Si el proceso falla se conserva la descarga anterior. Para la siguiente actualización puede reemplazar únicamente el Excel que haya cambiado.
+
+**Actualizar realiza escrituras reales.** Antes de usar bases reales, compruebe el resultado con una copia aislada de cada base y una copia de seguridad reciente. Las escrituras ya aceptadas por otro Odoo y los lotes confirmados no se deshacen al fallar un lote posterior. Si hay una incidencia de escritura, revise la referencia en destino antes de volver a ejecutar.
+
+## Cuatro documentos de entrada
+
+Los nombres de archivo pueden cambiar. Suba cada libro en su campo correspondiente. Use formato XLSX y guarde previamente los libros recalculados. El lector utiliza los valores almacenados por Excel y no ejecuta fórmulas ni macros. Conserve las referencias con ceros iniciales como texto.
+
+| Campo | Hoja y cabeceras | Uso |
+|---|---|---|
+| Stock completo | Primera hoja, fila 3. SKU, Stock ES, Stock BG, Próx. Llegada BG | Existencias de Madrid y Bulgaria y próximas llegadas |
+| Sets y rollos | Primera hoja, fila 1. SKU, MEDIDA | Conversión de cantidades |
+| SKU Page | Primera hoja, fila 1. SKU | Lista inicial VS |
+| Scraped | Hoja ES, fila 1. SKU, Categoría | Descatalogados y Nuevos Productos |
+
+Las medidas `(10 METER ROLL)` y `(5 METER ROLL)` dividen entre 10 y 5 y truncan la fracción. `10PCS/SET` y `6PCS/SET` multiplican por 10 y 6. El resto queda sin conversión. Bulgaria no baja de cero. Las cantidades en blanco o con un guion se consideran cero. Las cantidades ilegibles y las filas con valores contradictorios para una misma referencia detienen la preparación.
+
+## Conexiones
+
+El Odoo actual recibe la actualización completa. Las demás conexiones son opcionales. No debe indicar como destino la propia base desde la que se ejecuta el proceso.
+
+| Función | Comportamiento |
+|---|---|
+| OSE externa | Si OSE es este Odoo, omita la línea. Si OSE es otra base, indique su conexión. Lee las existencias de OSE y escribe allí el campo de stock local combinado, tal como hacía el script. Para aplicar también todo el proceso comercial en esa base añádala como destino con la misma URL, base e ID de compañía. |
+| Odoo 16 · Solo lectura | Solo suma las referencias de OSE cuya variante y plantilla están activas y cuya cantidad a mano (`qty_available`) es mayor que cero. Propone la compañía 2. Puede deshabilitar la línea, omitirla o vaciar su URL. Si la consulta falla, el proceso se detiene antes de escribir. Una consulta correcta sin coincidencias válidas aporta cero y el proceso continúa con OSE. |
+| Destino adicional | Añada una línea por cada Odoo que deba recibir las mismas cantidades, prefijos, mensajes e imágenes. Cada servidor necesita sus campos y permisos. Se actualizan referencias existentes. |
+
+**Stock local por referencia = existencias de OSE + existencias de Odoo 16.** Cuando se omite Odoo 16, solo se usa OSE. Una referencia individual ausente en Odoo 16 aporta cero. La lectura de OSE se mantiene sin cambios. En Odoo 16 se descartan los productos archivados y las cantidades nulas, cero o negativas antes de detectar duplicados. Si quedan dos variantes activas con stock positivo para la misma referencia, se solicita revisión. La compañía remota 0 elige la principal del usuario técnico.
+
+Indique URL base sin ruta, base de datos, login y contraseña. Se admite HTTP o HTTPS, IP, dominio o nombre de servicio Docker. HTTP transmite la contraseña y los datos sin cifrar. Use HTTPS o un túnel cifrado en Internet. Un cambio de URL, base o login requiere introducir la contraseña de nuevo. Vaciar la URL elimina la contraseña almacenada. Las credenciales se guardan en una tabla privada de la base de origen sin cifrado en reposo. Proteja la base y sus copias. El paquete no contiene credenciales del script.
+
+## Qué se modifica
+
+- Se usan `x_transit_stock_custom` para Madrid, `x_almacen1_custom` para Bulgaria y `x_almacen_local` para la suma. El módulo comprueba qué campos pertenecen a la plantilla o a la variante. Deben existir en los destinos. No crea campos manuales.
+- Para productos activos V-Tac se conserva la regla de poner a cero los valores comerciales sin dato de sustitución. Es imprescindible un fichero completo de stock, no una lista parcial de cambios. Primero se validan los libros y se preparan todos los destinos. Se escribe el valor final sin un vaciado masivo previo.
+- VS excluye descatalogados. VN excluye la lista inicial de SKU Page. Un descatalogado pasa a VZ si su stock local conocido es menor que 1, no hay stock positivo de Madrid ni de Bulgaria y no hay llegada prevista. Los demás permanecen en VD. Si una referencia recibe prefijos contradictorios, se omite el cambio de nombre.
+- Se sustituyen las dos primeras letras del prefijo entre corchetes, conservando el resto. Se respetan los nombres con `**` o `VQ226` y los nombres que carecen del prefijo esperado. Las plantillas con variantes que requieren cambios incompatibles se omiten y se indican en el resumen.
+- En nuevos VZ se desactiva la compra sin stock. Si no tienen `x_icono8`, se aplica el aviso del script, la nota interna, la visualización de disponibilidad y el umbral 100000. Se obtiene el binario de `ir.attachment` ID **433695** en origen para el icono y para la primera imagen de la galería. Las demás imágenes se desplazan una posición. Si ya hay una imagen llamada PRODUCTO DESCATALOGADO, no se duplica. Compruebe que el solicitante pueda leer el adjunto y que corresponda a la imagen esperada en esa base.
+- La prioridad de avisos es Madrid con existencias, Bulgaria con existencias y después Próximamente si hay llegada prevista y stock local inferior a 1. Se corrigen la comprobación de la columna de llegada y el caso de Madrid a cero. No se retira automáticamente la imagen de un antiguo VZ.
+- No se cambia la categoría interna, no se crean fichas de productos y no se realizan movimientos ni ajustes de existencias físicas. Las cantidades físicas se consultan en `qty_available`.
+- El libro de salida contiene Madrid, Bulgaria, VS, Odoo, VD, VN, Resultado y Proximamente. Resultado incluye las cuatro columnas de novedades de referencias ausentes en OSE.
+
+## Pruebas incluidas
+
+Desde la carpeta del módulo ejecute `python tests/test_process.py` y `python tests/check_workflow.py` fuera de Odoo. Las pruebas de integración de `tests/test_odoo.py` requieren una base Odoo 18 aislada. Las pruebas portátiles utilizan datos sintéticos.

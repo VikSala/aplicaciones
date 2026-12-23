@@ -1,0 +1,182 @@
+"""Plan changes without writing. Both local ORM and remote XML-RPC use the same rules."""
+from collections import defaultdict
+import math
+import re
+from .rpc import Issue
+from .messages import MSG_MADRID, MSG_BULGARIA, MSG_PROX, OUT_OF_STOCK_MSG, NOTA_INTERNA
+from .workbook import sku
+
+P = 'product.product'
+T = 'product.template'
+I = 'product.image'
+ES, BG, LOCAL = 'x_transit_stock_custom', 'x_almacen1_custom', 'x_almacen_local'
+TITLE = 'PRODUCTO DESCATALOGADO'
+BASIC = ['name', 'allow_out_of_stock_order', 'out_of_stock_message', 'x_icono8']
+EXTRA = ['description', 'available_threshold', 'show_availability']
+PREFIX = re.compile(r'^\[[A-Za-z]{2}([^\]]*)\]')
+
+
+def chunks(rows, n=500):
+    for start in range(0, len(rows), n):
+        yield rows[start:start+n]
+
+
+def rel(value):
+    return value[0] if isinstance(value, (tuple, list)) else value
+
+
+def stock_index(rows, where, *, available_only=False):
+    values = {}
+    for row in rows:
+        code = sku(row['default_code'])
+        if not code:
+            continue
+        if available_only and not row['active']:
+            continue
+        value = row['qty_available'] or 0
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise Issue(f'{where}. Stock no válido para {code}.')
+        if available_only and value <= 0:
+            continue
+        if code in values:
+            raise Issue(f'{where}. Hay varias variantes con la referencia {code}. Revise los duplicados.')
+        values[code] = value
+    return values
+
+
+def quantities(ose, legacy):
+    if not ose:
+        raise Issue('OSE no ha devuelto referencias. Revise permisos y compañía.')
+    return {code: qty + legacy.get(code, 0) for code, qty in ose.items()}
+
+
+def commercial_values(code, row, result):
+    vals = {}
+    prefix = result['prefixes'].get(code)
+    name = row['name'] or ''
+    discontinued = False
+    if prefix and '**' not in name and 'VQ226' not in name:
+        updated = PREFIX.sub(lambda m: '[' + prefix + m[1] + ']', name)
+        if updated != name:
+            vals['name'] = updated
+            vals['allow_out_of_stock_order'] = prefix != 'VZ'
+            if prefix == 'VZ' and not row['x_icono8']:
+                discontinued = True
+                vals.update(description=NOTA_INTERNA, available_threshold=100000,
+                            show_availability=True, out_of_stock_message=OUT_OF_STOCK_MSG)
+    madrid, bulgaria, _ = result['stock'].get(code, (0, 0, ''))
+    if madrid > 0:
+        vals.update(out_of_stock_message=MSG_MADRID, allow_out_of_stock_order=True)
+    elif bulgaria > 0:
+        vals.update(out_of_stock_message=MSG_BULGARIA, allow_out_of_stock_order=True)
+    elif code in result['upcoming']:
+        vals.update(out_of_stock_message=MSG_PROX, allow_out_of_stock_order=False)
+    return {k: v for k, v in vals.items() if row.get(k) != v}, discontinued
+
+
+def build_plan(variants, templates, vtac, result, stock_fields, only_local=False):
+    """Plan one write per distinct value set. Never let a variant overwrite its siblings."""
+    referenced, families = {}, defaultdict(list)
+    for row in variants:
+        code = sku(row['default_code'])
+        tid = rel(row['product_tmpl_id'])
+        families[tid].append(row)
+        if code:
+            if code in referenced:
+                raise Issue(f'Referencia duplicada en destino ({code}). Revise las variantes.')
+            referenced[code] = row
+    if not set(referenced).intersection(result['local'] if only_local else result['stock']):
+        raise Issue('No se encontró ninguna referencia común. Revise la compañía y los documentos.')
+    grouped = defaultdict(list)
+    warnings = []
+    def add(model, rid, vals, icon=False):
+        if vals or icon:
+            grouped[model, tuple(sorted(vals.items())), icon].append(rid)
+    for tid, siblings in families.items():
+        template = templates.get(tid)
+        if not template:
+            raise Issue(f'No se pudo leer la plantilla ID {tid}.')
+        edits = []
+        for row in siblings:
+            code = sku(row['default_code'])
+            desired = {}
+            if not only_local and tid in vtac and template['active']:
+                desired.update({ES: 0, BG: 0, LOCAL: 0})
+            if code in result['local']:
+                desired[LOCAL] = result['local'][code]
+            if not only_local and code in result['stock'] and row['active']:
+                desired[ES], desired[BG] = result['stock'][code][:2]
+            variant_values, shared = {}, {}
+            for field, value in desired.items():
+                target = template if stock_fields[field] == T else row
+                if (target.get(field) or 0) != value:
+                    (shared if target is template else variant_values)[field] = value
+            values, icon = ({}, False)
+            if not only_local and row['active'] and template['active']:
+                values, icon = commercial_values(code, template, result)
+            shared.update(values)
+            edits.append((row['id'], variant_values, shared, icon))
+        if any(edit[2:] != edits[0][2:] for edit in edits):
+            warnings.append(str(tid))
+            continue
+        for rid, vals, _, _ in edits:
+            add(P, rid, vals)
+        add(T, tid, edits[0][2], edits[0][3])
+    plan = []
+    for (model, fields, icon), ids in grouped.items():
+        for group in chunks(ids, 15 if icon else 250):
+            plan.append(dict(model=model, ids=group, values=dict(fields), icon=icon))
+    return plan, warnings
+
+
+def prepare(db, result, only_local=False):
+    fields = [LOCAL] if only_local else [LOCAL, ES, BG]
+    meta_t = db.fields(T)
+    owners = {key: T if key in meta_t else P for key in fields}
+    db.require(P, ['default_code', 'product_tmpl_id', 'active'] + [k for k in fields if owners[k] == P])
+    if not only_local:
+        db.require(T, BASIC + EXTRA + ['product_brand_id'])
+    variants = db.find(P, db.scope(), ['default_code', 'product_tmpl_id', 'active'] +
+                       [key for key in fields if owners[key] == P])
+    template_fields = ['active'] + [key for key in fields if owners[key] == T]
+    if not only_local:
+        template_fields += BASIC
+    templates = {row['id']: row for row in db.find(T, db.scope(), template_fields)}
+    vtac = set()
+    if not only_local:
+        vtac = {row['id'] for row in db.find(T, db.scope() + [('product_brand_id.name', '=', 'V-Tac')], ['id'])}
+    plan, warnings = build_plan(variants, templates, vtac, result, owners, only_local)
+    if any(item['icon'] for item in plan):
+        db.require(I, ['product_tmpl_id', 'sequence', 'name', 'image_1920'])
+    return plan, warnings
+
+
+def ensure_gallery(db, ids, image):
+    by_product = defaultdict(list)
+    for item in db.find(I, [('product_tmpl_id', 'in', ids)], ['name', 'sequence', 'product_tmpl_id']):
+        by_product[rel(item['product_tmpl_id'])].append(item)
+    new = []
+    shifts = defaultdict(list)
+    for tid in ids:
+        gallery = by_product[tid]
+        if any(item['name'] == TITLE for item in gallery):
+            continue
+        for item in gallery:
+            shifts[(item['sequence'] or 0) + 1].append(item['id'])
+        new.append(dict(product_tmpl_id=tid, name=TITLE, sequence=0, image_1920=image))
+    for sequence, image_ids in shifts.items():
+        db.write(I, image_ids, {'sequence': sequence})
+    if new:
+        db.create_images(new)
+
+
+def apply(db, action, image):
+    model, ids = action['model'], action['ids']
+    vals = dict(action['values'])
+    if action['icon']:
+        if not image:
+            raise Issue('Falta la imagen de descatalogado.')
+        ensure_gallery(db, ids, image)
+        vals['x_icono8'] = image
+    if vals:
+        db.write(model, ids, vals)

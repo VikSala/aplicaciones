@@ -1,8 +1,25 @@
 # Actualizar Odoos: Productos
 
-**18.0.1.0.14 · Odoo 18 Community · LGPL-3**
+**18.0.1.0.16 · Odoo 18 Community · LGPL-3**
 
 Envía el catálogo desde la compañía activa del Odoo de origen a una o varias bases mediante XML-RPC. Se instala solo en el origen y funciona de manera independiente del módulo de Contactos. Los destinos no necesitan un complemento receptor. Se comparan los datos en memoria sin generar libros Excel ni depender de un ordenador local.
+
+## Asistente de sincronización
+
+1. **Solo el producto abierto** aparece seleccionado al abrir el asistente. Desde una lista, seleccione una única fila para el envío individual.
+2. **Todos los cambios pendientes** procesa los cambios registrados para los destinos marcados. Solo en este caso se muestra **Procesar eliminaciones**.
+
+**Sincronizar** pone en cola un envío real a los destinos seleccionados. Las operaciones retiradas que figuran en el historial no se pueden reintentar. Se omiten los lotes aún en cola de esas operaciones sin consumir pendientes. Los reintentos de envíos vigentes conservan su alcance original.
+
+## Programación diaria
+
+En Ajustes active **Sincronizar automáticamente**, elija **Ejecutar como**, indique la **Hora diaria** en formato HH:MM y guarde. Cada módulo tiene su propio horario por compañía. La hora inicial es **03:00**. Al actualizar, las programaciones activas siguen activas con esa hora inicial. Revísela antes de la primera ejecución.
+
+Se usa la zona horaria del usuario elegido y, si falta, Europe/Madrid. Odoo muestra **Próxima ejecución** en la zona horaria de quien consulta el formulario. La hora local se mantiene al cambiar de horario. Si la hora no existe ese día, se usa el primer minuto válido posterior. Si se repite, se usa la primera ocurrencia.
+
+Se procesan **Todos los cambios pendientes** de los destinos habilitados, con el filtro de autores y las bajas vinculadas. Cuando no hay cambios, la fecha avanza sin crear un envío vacío. Los envíos manuales no modifican el horario. Cambiar la hora después de un envío automático no produce un segundo envío automático ese mismo día.
+
+El cron comprueba la cola cada minuto. Si hay otro envío en curso, espera a que termine. Si el servidor estuvo apagado, al volver se procesa una sola vez lo pendiente y se retoma la hora habitual al día siguiente.
 
 ## Destinos remotos por HTTP y HTTPS
 
@@ -12,11 +29,11 @@ Se utiliza el protocolo indicado tanto para autenticar como para sincronizar. HT
 
 ## Si se ha eliminado el producto en destino
 
-Una eliminación manual en destino deja el vínculo en origen. Para volver a dar de alta esa referencia, abra el producto original, seleccione **Solo el producto abierto**, marque únicamente el destino afectado y simule. Si aparece **Alta** con el ID anterior y las tarifas esperadas, repita el envío sin simular.
+Una eliminación manual en destino deja el vínculo en origen. Para volver a dar de alta esa referencia, abra el producto original, seleccione **Solo el producto abierto** y marque únicamente el destino afectado. Pulse **Sincronizar** y compruebe el ID nuevo y las tarifas en destino.
 
-El módulo comprueba el ID por lectura directa, la disponibilidad de las referencias (incluidas las archivadas) y la coincidencia con las referencias guardadas. Si hay un conflicto de identidad o una lectura incierta, se detiene. Las ejecuciones completas, automáticas y de cambios pendientes mantienen la incidencia para evitar altas involuntarias.
+El módulo comprueba el ID por lectura directa, la disponibilidad de las referencias (incluidas las archivadas) y la coincidencia con las referencias guardadas. Si hay un conflicto de identidad o una lectura incierta, se detiene. Las ejecuciones automáticas y de cambios pendientes mantienen la incidencia para evitar altas involuntarias.
 
-La simulación conserva el vínculo. Tras verificar el alta real se actualizan el ID y la fecha y se descartan las asociaciones de tarifas e imágenes de la ficha eliminada. El producto recibe las tarifas correspondientes a un alta nueva. Un precio local perdido con la ficha anterior no se recupera. No es necesario borrar vínculos ni modificar la base de datos a mano.
+Tras verificar el alta real se actualizan el ID y la fecha y se descartan las asociaciones de tarifas e imágenes de la ficha eliminada. El producto recibe las tarifas correspondientes a un alta nueva. Un precio local perdido con la ficha anterior no se recupera. No es necesario borrar vínculos ni modificar la base de datos a mano.
 
 ## Dominio excluido de la tarifa adicional de Óptima
 
@@ -33,8 +50,8 @@ Actualice solo Productos en el Odoo de origen. Sustituya la carpeta del módulo,
 ### Cómo comprobar una incidencia
 
 1. Revise en destino si la referencia ya existe. Si la operación anterior llegó a crear la plantilla, puede faltar una variante, una tarifa o el vínculo local. No cree la ficha a mano sin revisar la referencia.
-2. En origen abra el producto y seleccione **Solo el producto abierto**, el destino afectado y **Simular sin escribir en destino**. Compruebe en el historial si propone un alta o una modificación.
-3. Si la operación prevista es correcta, repita el envío con la simulación desmarcada. Revise el nuevo registro en Inventario → Sincronización de productos → Historial → Detalle de operaciones e incidencias. Las ejecuciones anteriores conservan su mensaje original.
+2. En origen abra el producto, seleccione **Solo el producto abierto** y marque únicamente el destino de prueba.
+3. Pulse **Sincronizar**. Revise el resultado en Inventario → Sincronización de productos → Historial → Detalle de operaciones e incidencias.
 
 ### Qué indica el detalle
 
@@ -44,7 +61,7 @@ Actualice solo Productos en el Odoo de origen. Sustituya la carpeta del módulo,
 - **Campo sin identificar** indica que faltan pruebas para atribuir el fallo a un dato concreto. Se enumeran los campos de esa operación. El detalle de un fallo local puede incluir el archivo, la función y la línea del módulo.
 - Cuando el destino confirma el alta antes de una incidencia posterior, el informe indica el ID devuelto para facilitar la revisión. Si se interrumpe la conexión antes de la respuesta, compruebe el estado de la ficha antes del reintento.
 
-Los textos HTML se convierten en texto compatible con XML-RPC conservando sus etiquetas. La simulación prueba la codificación de los datos previstos sin enviar altas ni modificaciones. Los permisos de escritura, las restricciones, los cálculos y las automatizaciones del destino solo se comprueban al escribir. El historial limita cada detalle a 4.000 caracteres y evita copiar las respuestas de error completas del servidor.
+Los textos HTML se convierten en texto compatible con XML-RPC conservando sus etiquetas. Los permisos de escritura, las restricciones, los cálculos y las automatizaciones del destino solo se comprueban al escribir. El historial limita cada detalle a 4.000 caracteres y evita copiar las respuestas de error completas del servidor.
 
 ## Tarifa de Óptima en productos nuevos
 
@@ -67,17 +84,17 @@ El alta automática solo se ejecuta al crear la plantilla. Si la creación de un
 
 ### Comprobación
 
-Simule primero una referencia que aún no exista en la base de pruebas de destino. Revise en el historial la nota de tarifa inicial o de tarifa existente. En un alta real de prueba compruebe la pestaña **Compra**, edite allí el precio de Óptima y repita la sincronización. Verifique que el importe local sigue intacto y que el número de líneas no ha aumentado.
+Envíe primero una referencia que aún no exista en la base de pruebas de destino. Revise en el historial la nota de tarifa inicial o de tarifa existente. En un alta real de prueba compruebe la pestaña **Compra**, edite allí el precio de Óptima y repita la sincronización. Verifique que el importe local sigue intacto y que el número de líneas no ha aumentado.
 
 ## Coincidencias por nombre o NIF · 18.0.1.0.7
 
-Actualice en el Odoo de origen sin desinstalar. Sustituya la carpeta, reinicie Odoo y pulse **Actualizar** en Aplicaciones. Empiece con una simulación.
+Actualice en el Odoo de origen sin desinstalar. Sustituya la carpeta, reinicie Odoo y pulse **Actualizar** en Aplicaciones.
 
 El módulo busca por nombre completo (sin distinguir mayúsculas) y por NIF. Si encuentra varios registros con el mismo NIF, elige el único que coincide también por nombre. Si el nombre se repite, busca el NIF que distingue la ficha. Si solo coincide un criterio, admite una ficha única siempre que los datos disponibles sean compatibles. Si el nombre apunta a una ficha y el NIF a otra, o varias fichas comparten ambos datos, muestra los ID candidatos en el historial (hasta diez). No selecciona el primer resultado. Revise las coincidencias que dependan solo de un nombre, especialmente cuando se trate de personas con nombres comunes.
 
 La regla se aplica a los proveedores de las tarifas. La identificación del producto por referencia interna y los vínculos de plantilla se mantienen. Se buscan contactos principales activos, compartidos o de la compañía remota. Una incidencia de proveedor impide procesar esa tarifa. En un envío real pueden aplicarse otros cambios del producto.
 
-**Equivalencias de proveedores** es opcional. Si el nombre y el NIF siguen sin distinguir dos contactos, abra Inventario → Sincronización de productos → Ajustes y entre en el destino. Seleccione el proveedor de origen y escriba el ID del contacto correcto en destino. Guarde la conexión y los ajustes. Pulse **Probar conexión** y vuelva a simular. Use el ID de Contactos, nunca el de la tarifa o la plantilla.
+**Equivalencias de proveedores** es opcional. Si el nombre y el NIF siguen sin distinguir dos contactos, abra Inventario → Sincronización de productos → Ajustes y entre en el destino. Seleccione el proveedor de origen y escriba el ID del contacto correcto en destino. Guarde la conexión y los ajustes. Pulse **Probar conexión** y repita el envío en una base de pruebas. Use el ID de Contactos, nunca el de la tarifa o la plantilla.
 
 La equivalencia manual prevalece para ese proveedor en ese destino. Requiere que ambas fichas tengan el mismo NIF. Si el ID deja de cumplir las comprobaciones, se detiene esa tarifa. Las tarifas de origen de proveedores excluidos se omiten incluso si tienen equivalencia. La línea adicional de Óptima es independiente. Si una tarifa ya vinculada pertenece a un contacto distinto del seleccionado para el mismo proveedor, revise la línea antes de continuar.
 
@@ -96,7 +113,7 @@ La edición para el origen con comercio electrónico declara product, mail, stoc
 
 1. En la copia de origen compruebe que utiliza product_brand, website_sale y website_sale_stock. Si algún módulo no está instalado, la actualización puede solicitar su instalación. Si utiliza otra implementación de marcas o tienda, revise el nombre técnico antes de continuar.
 2. Sustituya la carpeta completa de Productos, sin mezclar versiones. Reinicie Odoo, actualice la lista de aplicaciones y pulse Actualizar en Productos • Actualizar Odoos. No desinstale el módulo. Puede pasar directamente desde una versión anterior.
-3. Compruebe que hay un solo botón en la plantilla, el listado y la variante. Pruebe el asistente en simulación antes de enviar cambios.
+3. Compruebe que hay un solo botón en la plantilla, el listado y la variante. Pruebe el asistente en una base de ensayo.
 4. Si persiste un error de campo, consulte en modo desarrollador Ajustes → Técnico → Estructura de la base de datos → Campos. Busque el nombre técnico en product.template y revise sus módulos. En Ajustes → Técnico → Interfaz de usuario → Vistas localice las vistas que mencionan ese campo en la arquitectura. La dependencia puede faltar en el módulo que introdujo la vista.
 
 Para una revisión conjunta se incluye docs/diagnostico.sql. Es una consulta opcional de solo lectura para PostgreSQL en la base de origen. Devuelve nombres técnicos y referencias de vistas, sin leer fichas de productos ni credenciales. No se ejecuta al instalar. Los identificadores externos orientan sobre los módulos que registraron cada campo. No demuestran por sí solos el orden de carga. Algunos campos de subformularios pertenecen a modelos relacionados. Revise las coincidencias antes de cambiar dependencias. Los campos manuales x_ no requieren necesariamente un complemento.
@@ -105,7 +122,7 @@ Para una revisión conjunta se incluye docs/diagnostico.sql. Es una consulta opc
 
 Para actualizar, sustituya el directorio del módulo, reinicie Odoo y pulse Actualizar en Aplicaciones. Las conexiones anteriores se conservan.
 
-Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión, pulse Probar conexión y haga una simulación. HTTP no cifra el tráfico.
+Puede usar HTTP local con `http://localhost:8070`, `http://127.0.0.1:8070` o `http://[::1]:8070`. Use el puerto real del destino. localhost se conecta por IPv4. La conexión sale del servidor de origen, dentro de su contenedor si se utiliza Docker. Elija una base de pruebas distinta del origen y una contraseña de prueba de esa base. Guarde la conexión y pulse **Probar conexión**. HTTP no cifra el tráfico.
 
 Para producción, deshabilite la conexión de ensayo y cree otra con la URL HTTPS, la base y una contraseña del destino real. Cada conexión tiene vínculos independientes. Revise las bajas antes del primer envío. No copie a producción los vínculos ni las credenciales de prueba.
 
@@ -129,21 +146,21 @@ Cada compañía tiene sus propias conexiones. Añada una línea por destino y gu
 | ID de compañía remota | Cero usa la compañía principal del usuario técnico. En multicompañía conviene fijar un ID autorizado. |
 | Idioma común | Por defecto es_ES. Debe estar activo en las dos bases. Se usa al resolver nombres traducidos. |
 | Autores | Vacío admite todos. Uno o más usuarios restringen el envío al último autor pendiente de la plantilla, variante, tarifa o atributo. Si no hay evento se usa el último editor de la plantilla. |
-| Programación | Desactivada inicialmente. Al activarla, seleccione un usuario y el intervalo en minutos. Procesa pendientes e incluye bajas vinculadas. |
+| Programación | Desactivada inicialmente. Al activarla, seleccione un usuario y la hora diaria. Procesa pendientes e incluye bajas vinculadas. |
 
 La URL, la base y la compañía remota quedan fijas tras guardar para evitar reutilizar vínculos con otra base. Si necesita cambiarlas, deshabilite esa conexión y configure una nueva. Las conexiones de Contactos y de Productos son independientes.
 
 El formulario oculta la contraseña. El módulo la guarda en una tabla privada del origen **sin cifrado en reposo**. Use una cuenta técnica con los permisos necesarios y proteja la base de datos, los registros y las copias de seguridad. Si cambia la contraseña en destino, actualícela en cada conexión que utilice esa cuenta.
 
-La cuenta técnica necesita acceso a todos los productos y variantes del catálogo, incluidos los archivados. Debe poder leer unidades, categorías, compañías, monedas, idiomas, atributos y catálogos y modificar los registros que se deseen sincronizar. Si se activan proveedores, contenido web, costes o imágenes, también requiere los permisos correspondientes. La prueba de conexión comprueba autenticación y lectura. La simulación no puede validar las restricciones de escritura del destino.
+La cuenta técnica necesita acceso a todos los productos y variantes del catálogo, incluidos los archivados. Debe poder leer unidades, categorías, compañías, monedas, idiomas, atributos y catálogos y modificar los registros que se deseen sincronizar. Si se activan proveedores, contenido web, costes o imágenes, también requiere los permisos correspondientes. La prueba de conexión comprueba autenticación y lectura.
 
 ## Primera carga
 
 1. Configure un destino de ensayo. Revise las opciones de la siguiente tabla. Empiece con la programación desactivada.
-2. Abra una ficha guardada y pulse **Actualizar Odoos: Productos**. Seleccione **Sincronización completa**, marque **Simular sin escribir en destino** y desmarque **Procesar eliminaciones**.
-3. En **Inventario → Sincronización de productos → Historial**, abra la ejecución y recargue para consultar el avance. Revise duplicados, categorías, unidades, proveedores y campos personalizados. La simulación registra su informe local y conserva los pendientes.
-4. Envíe una ficha de prueba con **Solo el producto abierto**. Verifique en destino el precio, coste, referencias, atributos, imágenes y tarifas. Repita el envío para comprobar que no se duplica. Pruebe el archivo y la eliminación solo en copias.
-5. Tras validar el resultado, ejecute una carga completa para establecer los vínculos iniciales. La captura de cambios comienza al crear cada conexión. Una carga completa no interpreta como bajas los productos ausentes en origen.
+2. Abra una ficha guardada y pulse **Actualizar Odoos: Productos**. Mantenga **Solo el producto abierto**, marque únicamente el destino de ensayo y pulse **Sincronizar**.
+3. En **Inventario → Sincronización de productos → Historial**, abra la ejecución y recargue para consultar el avance. Revise duplicados, categorías, unidades, proveedores y campos personalizados.
+4. Verifique en destino el precio, coste, referencias, atributos, imágenes y tarifas. Repita el envío para comprobar que no se duplica. Pruebe el archivo y la eliminación solo en copias.
+5. La captura de cambios comienza al crear cada conexión. Puede enviar individualmente las fichas anteriores sin cambios pendientes.
 6. Para el trabajo diario utilice **Todos los cambios pendientes**. Desde una variante, el alcance individual comprende su plantilla y todas sus variantes. El botón del listado permite abrir el asistente general.
 
 ## Opciones por destino y diferencias con el script
@@ -166,17 +183,18 @@ También se gestionan nombre, descripciones interna, de venta y compra, favorito
 - Cada variante, incluidas las archivadas, necesita una referencia interna única, sin espacios extremos. Se conservan ceros iniciales. La primera búsqueda comprueba los SKU en las variantes remotas y agrupa por plantilla. Si hay varias plantillas candidatas, referencias vacías o duplicadas, la operación se detiene para ese producto. Nunca se empareja exclusivamente por nombre.
 - Tras un envío real queda una equivalencia local por destino con ID remoto, fecha de creación y referencias verificadas. Así se puede cambiar una referencia sin generar una segunda plantilla. Para resolver una incidencia utilice **Vincular ficha** en Ajustes con el ID de la plantilla remota y su nombre exacto en el idioma configurado. No use el ID de una variante. Sustituir un vínculo reinicia el seguimiento de sus líneas. Sincronice de nuevo antes de tramitar bajas.
 - Las categorías interna y web se resuelven por jerarquía. Deben existir en destino. Las unidades deben coincidir en nombre, categoría y factor. Los tipos y unidades incompatibles requieren revisión. No se convierten monedas de compañía automáticamente. La marca, las etiquetas y los atributos o valores ausentes se pueden crear si el modelo existe y hay permisos.
-- Se agrupan todos los valores en una línea por atributo. Los SKU, códigos de barras, costes e imágenes de las variantes se asignan por combinación de atributo y valor. Se comparan los suplementos de precio salvo si se conserva el PVP local. Los modos de generación incompatibles, productos combinados, altas dinámicas, combinaciones excluidas o cambios que podrían destruir variantes requieren preparación manual. En una simulación no se pueden inspeccionar las variantes que aún deba generar Odoo.
-- Al procesar una ficha prevalece el origen, incluidos los vaciados. Los cambios hechos exclusivamente en destino se corrigen al reenviar la ficha o realizar una carga completa. Los cambios directos sobre una imagen de galería o el nombre de un catálogo relacionado que no guarden la plantilla pueden requerir un envío individual o completo.
+- Se agrupan todos los valores en una línea por atributo. Los SKU, códigos de barras, costes e imágenes de las variantes se asignan por combinación de atributo y valor. Se comparan los suplementos de precio salvo si se conserva el PVP local. Los modos de generación incompatibles, productos combinados, altas dinámicas, combinaciones excluidas o cambios que podrían destruir variantes requieren preparación manual.
+- Al procesar una ficha prevalece el origen, incluidos los vaciados. Los cambios hechos exclusivamente en destino se corrigen al reenviar la ficha. Los cambios directos sobre una imagen de galería o el nombre de un catálogo relacionado que no guarden la plantilla pueden requerir un envío individual.
 - Archivar o reactivar en origen transmite el estado. Una eliminación explícita solo se intenta con vínculo, fecha y conjunto de referencias comprobados. Si Odoo rechaza el borrado se intenta archivar. Ante pérdida de conexión se registra la incertidumbre sin lanzar una operación destructiva adicional. No se reconstruyen bajas anteriores a la captura de eventos.
 - El usuario solicitante necesita crear y editar productos y poder leer los datos incluidos. Una operación puede quedar parcialmente aplicada, por ejemplo si se actualiza la plantilla pero falla una tarifa. Los destinos son transacciones independientes. Ante una incidencia revise el detalle y utilice **Reintentar destinos con incidencias**. El asistente propone el mismo alcance. Seleccione pendientes para no volver a comparar el catálogo completo.
-- Cada compañía conserva sus siete últimas ejecuciones terminadas, incluidas simulaciones y automáticas. Los vínculos y pendientes se conservan aparte. El usuario ve sus envíos y los administradores ven los de sus compañías. El ID local cero indica una incidencia general de conexión o de trabajo.
+- Cada compañía conserva sus siete últimas ejecuciones terminadas, incluidas las automáticas. Los vínculos y pendientes se conservan aparte. El usuario ve sus envíos y los administradores ven los de sus compañías. El ID local cero indica una incidencia general de conexión o de trabajo.
 
 ## Comprobaciones
 
 Las pruebas aisladas se ejecutan desde la carpeta del módulo con Python y un destino simulado.
 
 ```bash
+python3 tests/test_daily.py
 python3 tests/test_catalog.py
 ```
 
