@@ -1,8 +1,8 @@
 # Actualizar Información Comercial
 
-**Odoo 18 Community · 18.0.1.0.3**
+**Odoo 18 Community · 18.0.1.0.4**
 
-Instale `stock_commercial_update` solo en el servidor desde el que se inicia el proceso. La compañía activa conserva sus propios Excel y conexiones. Cada ejecución se solicita con **Actualizar** en **Inventario → Configuración → Actualizar Información Comercial**.
+Instale `stock_commercial_update` solo en el servidor desde el que se inicia el proceso. La compañía activa conserva sus propios Excel y conexiones. En **Inventario → Configuración → Actualizar Información Comercial** puede pulsar **Actualizar** o programar una actualización diaria.
 
 ## Instalación y primera prueba
 
@@ -11,10 +11,24 @@ Instale `stock_commercial_update` solo en el servidor desde el que se inicia el 
 3. El responsable de Inventario puede cargar los libros y solicitar el proceso. Para editar las conexiones también se necesita acceso a Ajustes. Se respetan los permisos locales de quien solicita la ejecución y los permisos del usuario técnico de cada Odoo.
 4. Use únicamente conexiones de prueba al validar una copia. Compruebe los campos personalizados y la imagen. Si el módulo de sincronización de Productos está activo, las escrituras locales pueden generar cambios pendientes para sus propios destinos. Revise su programación para evitar envíos reales o duplicados.
 5. Cargue los cuatro libros de una misma campaña. Guarde la configuración. Pulse **Probar conexión** en las líneas remotas y después **Actualizar**. Las pruebas de conexión comprueban lecturas y campos, no efectúan escrituras.
-6. La acción planificada procesa los lotes en segundo plano. Puede cerrar la ventana y volver a entrar o recargar para ver el estado. Los documentos y conexiones quedan bloqueados durante la ejecución. El cron solo procesa solicitudes en cola.
+6. La acción planificada procesa los lotes en segundo plano. Puede cerrar la ventana y volver a entrar o recargar para ver el estado. Los documentos y conexiones quedan bloqueados durante la ejecución. El cron comprueba cada minuto si hay una actualización programada y procesa los lotes pendientes.
 7. Revise **Resultado** y descargue el último `Excel_Base.xlsx` completado. Si el proceso falla se conserva la descarga anterior. Para la siguiente actualización puede reemplazar únicamente el Excel que haya cambiado.
 
-**Actualizar realiza escrituras reales.** Antes de usar bases reales, compruebe el resultado con una copia aislada de cada base y una copia de seguridad reciente. Las escrituras ya aceptadas por otro Odoo y los lotes confirmados no se deshacen al fallar un lote posterior. Si hay una incidencia de escritura, revise la referencia en destino antes de volver a ejecutar.
+**Tanto el botón Actualizar como la programación diaria realizan escrituras reales.** Antes de usar bases reales, compruebe el resultado con una copia aislada de cada base y una copia de seguridad reciente. Las escrituras ya aceptadas por otro Odoo y los lotes confirmados no se deshacen al fallar un lote posterior. Si hay una incidencia de escritura, revise la referencia en destino antes de volver a ejecutar.
+
+## Programación diaria
+
+La programación está desactivada al instalar o actualizar. Para actualizar desde una versión anterior, sustituya la carpeta del módulo, reinicie Odoo y actualice el módulo en Aplicaciones sin desinstalarlo.
+
+1. Abra **Inventario → Configuración → Actualizar Información Comercial** y revise los cuatro Excel y las conexiones guardadas.
+2. En **Programación**, marque **Sincronizar automáticamente**. Se propone su usuario. Un administrador de Ajustes puede seleccionar otro responsable de Inventario de la compañía en **Ejecutar como**.
+3. Indique la **Hora diaria** en formato HH:MM y guarde. La hora inicial es **03:00**. **Próxima ejecución** muestra la fecha en la zona horaria de quien consulta la pantalla.
+
+Se usa la zona horaria de **Ejecutar como**, con Europe/Madrid si el usuario carece de zona configurada. Si el reloj se adelanta y la hora elegida no existe, se utiliza el primer minuto válido posterior. Si la hora se repite, se usa la primera ocurrencia.
+
+Cada día se ejecuta el proceso de **Actualizar** con los últimos cuatro Excel guardados. Se vuelve a leer el stock aunque los Excel sigan siendo los mismos. El módulo prepara los cambios, actualiza OSE, comprueba el Stock Alicante guardado antes de copiarlo a los destinos y genera **Excel_Base.xlsx**. Si también programa Productos, deje tiempo para que termine primero la actualización comercial si desea incluir sus cambios.
+
+El botón manual sigue disponible y conserva el horario diario. Si hay una ejecución en curso, la automática espera. Tras una parada de Odoo se recupera una sola ejecución vencida. Cambiar la hora después de un intento automático no provoca otro ese día. Ante una incidencia consulte **Resultado**. Se conserva el último informe completado y puede volver a pulsar **Actualizar** tras corregir el problema.
 
 ## Cuatro documentos de entrada
 
@@ -63,4 +77,4 @@ Indique URL base sin ruta, base de datos, login y contraseña. Se admite HTTP o 
 
 ## Pruebas incluidas
 
-Desde la carpeta del módulo ejecute `python tests/test_process.py` y `python tests/check_workflow.py` fuera de Odoo. Las pruebas de integración de `tests/test_odoo.py` requieren una base Odoo 18 aislada. Las pruebas portátiles utilizan datos sintéticos.
+Desde la carpeta del módulo ejecute `python tests/test_process.py`, `python tests/check_workflow.py`, `python tests/test_daily.py` y `python tests/check_schedule.py` fuera de Odoo. Las pruebas de integración de `tests/test_odoo.py` requieren una base Odoo 18 aislada. Las pruebas portátiles utilizan datos sintéticos.

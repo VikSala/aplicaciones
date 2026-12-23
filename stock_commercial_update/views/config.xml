@@ -65,6 +65,21 @@
                         </group>
                     </group>
                     <p class="text-muted">Puede sustituir un archivo y conservar los otros tres. El nombre del archivo puede cambiar.</p>
+                    <group string="Programación">
+                        <group>
+                            <field name="automatic" readonly="state in ('queued','preparing','running')"/>
+                            <field name="runner_id" invisible="not automatic" required="automatic"
+                                   readonly="state in ('queued','preparing','running')" options="{'no_create':True}"/>
+                        </group>
+                        <group invisible="not automatic">
+                            <field name="daily_hour" widget="float_time" readonly="state in ('queued','preparing','running')"/>
+                            <field name="next_run"/>
+                        </group>
+                    </group>
+                    <p class="text-muted" invisible="not automatic">
+                        Cada día se ejecuta «Actualizar» con los cuatro Excel guardados y las conexiones habilitadas.
+                        Se usa la hora local del usuario de «Ejecutar como».
+                    </p>
                     <notebook>
                         <page string="Resultado" name="result_page">
                             <p invisible="state != 'ready'">Adjunte los cuatro libros y pulse Actualizar. El proceso generará Excel_Base.xlsx.</p>

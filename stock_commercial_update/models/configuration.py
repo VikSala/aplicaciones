@@ -4,6 +4,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from ..backend import Backend
+from ..daily_schedule import clock_minutes, next_daily
 from ..commercial import P, T, BASIC, EXTRA, ES, BG, LOCAL
 from ..rpc import Client, Issue, endpoint, reason
 from ..workbook import FILES
@@ -12,7 +13,8 @@ ADMIN = 'base.group_system'
 MANAGER = 'stock.group_stock_manager'
 CRON = 'stock_commercial_update.cron_commercial'
 ACTIVE = ('queued', 'preparing', 'running')
-PROTECTED = {'state', 'summary', 'started', 'result', 'result_name', 'requester_id'}
+PROTECTED = {'state', 'summary', 'started', 'result', 'result_name', 'requester_id',
+             'last_auto_at', 'next_run'}
 
 
 class Config(models.Model):
@@ -30,6 +32,18 @@ class Config(models.Model):
     scraped = fields.Binary('Scraped', attachment=True, copy=False)
     scraped_name = fields.Char()
     connection_ids = fields.One2many('ocu.connection', 'config_id', string='Conexiones', groups=ADMIN)
+    automatic = fields.Boolean('Sincronizar automáticamente', default=False, copy=False)
+    runner_id = fields.Many2one(
+        'res.users', string='Ejecutar como', copy=False,
+        domain=lambda s: [('share', '=', False)] if s.env.user.has_group(ADMIN) else [('id', '=', s.env.uid)])
+    daily_hour = fields.Float(
+        'Hora diaria', default=3.0, required=True,
+        help='Hora y minutos en la zona horaria del usuario de «Ejecutar como». '
+             'Si no tiene una zona configurada se usa Europe/Madrid.')
+    last_auto_at = fields.Datetime('Último intento automático', readonly=True, copy=False)
+    next_run = fields.Datetime(
+        'Próxima ejecución', compute='_compute_next_run', store=True, readonly=True,
+        help='Odoo muestra la fecha en la zona horaria de quien consulta los ajustes.')
     state = fields.Selection([('ready', 'Preparado'), ('queued', 'En cola'), ('preparing', 'Validando'),
                               ('running', 'Actualizando'), ('done', 'Completado'), ('error', 'Con incidencias')],
                              default='ready', required=True, readonly=True)
@@ -39,6 +53,41 @@ class Config(models.Model):
     started = fields.Datetime('Último inicio', readonly=True)
     requester_id = fields.Many2one('res.users', 'Solicitante', readonly=True)
     _sql_constraints = [('one_per_company', 'unique(company_id)', 'Ya hay una configuración para esta compañía.')]
+
+    @api.constrains('daily_hour')
+    def _check_daily_hour(self):
+        for rec in self:
+            try:
+                clock_minutes(rec.daily_hour)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from None
+
+    @api.depends('automatic', 'daily_hour', 'runner_id', 'runner_id.tz', 'last_auto_at')
+    def _compute_next_run(self):
+        now = fields.Datetime.now()
+        for rec in self:
+            if not rec.automatic or not rec.runner_id:
+                rec.next_run = False
+                continue
+            try:
+                rec.next_run = next_daily(now, rec.daily_hour, rec.runner_id.tz, rec.last_auto_at)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from None
+
+    @api.onchange('automatic')
+    def _onchange_automatic(self):
+        if self.automatic and (not self.runner_id or not self.env.user.has_group(ADMIN)):
+            self.runner_id = self.env.user
+
+    @api.constrains('runner_id', 'automatic', 'daily_hour')
+    def _check_runner(self):
+        for rec in self.filtered('automatic'):
+            user = rec.runner_id.sudo()
+            if user.id != self.env.uid and not self.env.user.has_group(ADMIN):
+                raise AccessError('Solo Ajustes puede programar la ejecución en nombre de otro usuario.')
+            if (not user or not user.active or user.share or rec.company_id not in user.company_ids
+                    or not user.with_user(user).has_group(MANAGER)):
+                raise ValidationError('Seleccione un responsable de Inventario activo de la compañía.')
 
     @api.model
     def open_config(self):
@@ -83,7 +132,7 @@ class Config(models.Model):
             docs[key] = base64.b64decode(rec[key])
         return docs
 
-    def action_update(self):
+    def _queue_update(self):
         self.ensure_one()
         self._lock_idle()
         if not self.env.user.has_group(MANAGER):
@@ -96,8 +145,39 @@ class Config(models.Model):
         self._status(state='queued', started=fields.Datetime.now(), requester_id=self.env.uid,
                      summary='En espera de validación de los documentos y las conexiones.')
         self.env['ocu.job'].sudo().with_context({}).create({'config_id': self.id})
+
+    def action_update(self):
+        self._queue_update()
         self.env.ref(CRON).sudo()._trigger()
         return {'type': 'ir.actions.client', 'tag': 'reload'}
+
+    @api.model
+    def _schedule(self):
+        # The existing cron calls this as the service user before taking a batch.
+        now = fields.Datetime.now()
+        self.flush_model(['automatic', 'state', 'next_run'])
+        self.env.cr.execute('''
+            SELECT id FROM ocu_config
+             WHERE automatic IS TRUE AND next_run <= %s AND state NOT IN %s
+             ORDER BY next_run, id FOR UPDATE SKIP LOCKED
+        ''', (now, ACTIVE))
+        for cfg in self.browse([row[0] for row in self.env.cr.fetchall()]):
+            runner = cfg.runner_id
+            try:
+                with self.env.cr.savepoint():
+                    if (not runner or not runner.active or runner.share
+                            or cfg.company_id not in runner.company_ids):
+                        raise UserError('Revise el usuario de «Ejecutar como» y su compañía.')
+                    local = cfg.with_user(runner).with_context(
+                        {}, allowed_company_ids=[cfg.company_id.id], bin_size=False)
+                    local._queue_update()
+            except (UserError, AccessError) as exc:
+                detail = ('Revise los permisos de Inventario y de productos del usuario de «Ejecutar como».'
+                          if isinstance(exc, AccessError) else str(exc))
+                cfg._status(state='error', started=now, requester_id=runner.id,
+                            summary='Actualización automática. ' + detail + ' No se han enviado cambios.')
+            # Also advance after validation failures. The previous report stays available.
+            cfg._status(last_auto_at=now)
 
 
 class Secret(models.Model):

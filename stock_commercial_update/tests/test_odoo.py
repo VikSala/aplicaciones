@@ -1,9 +1,11 @@
 """Integration with Odoo 18 on an isolated database, using simulated product backends."""
 import base64
+from datetime import datetime
 from unittest.mock import patch, Mock
 
+from odoo import fields
 from odoo.tests import TransactionCase, tagged
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 
 from .test_process import Demo, docs, local
 from ..models import configuration
@@ -21,6 +23,46 @@ class TestCommercial(TransactionCase):
         self.remote.variants[0]['default_code'] = '001'
         self.remote.stock = Mock(return_value=local())
         self.cfg.write({key: base64.b64encode(data) for key,data in docs().items()})
+
+    def test_daily_run(self):
+        self.env.user.tz = 'Europe/Madrid'
+        self.assertFalse(self.cfg.automatic)
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 6)):
+            self.cfg.write(dict(automatic=True, runner_id=self.env.uid, daily_hour=8.5))
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 23, 7, 30))
+            self.job._cron()
+            self.assertEqual(self.cfg.state, 'ready')
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 7, 30)), \
+                patch.object(type(self.job), '_db', return_value=self.remote):
+            for _ in range(6):
+                self.job._cron()
+                if self.cfg.state in ('done', 'error'):
+                    break
+            self.assertEqual(self.cfg.state, 'done', self.cfg.summary)
+            self.assertEqual(self.cfg.requester_id, self.env.user)
+            self.assertEqual(self.cfg.result_name, 'Excel_Base.xlsx')
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 7, 30))
+            self.cfg.daily_hour = 10.25
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 9, 15))
+            self.job._cron()
+            self.assertEqual(self.cfg.state, 'done')
+            self.cfg.automatic = False
+            self.assertFalse(self.cfg.next_run)
+
+    def test_missing_book_advances_once(self):
+        self.env.user.tz = 'Europe/Madrid'
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 6)):
+            self.cfg.write(dict(automatic=True, runner_id=self.env.uid, daily_hour=8, stock=False))
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 7)):
+            self.job._cron()
+            self.assertIn('Stock completo', self.cfg.summary)
+            self.assertEqual(self.cfg.state, 'error')
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 7))
+            self.assertFalse(self.job.search_count([('config_id', '=', self.cfg.id)]))
+
+    def test_invalid_hour(self):
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.cfg.write({'daily_hour': 24.0})
 
     def test_job(self):
         self.cfg.action_update()

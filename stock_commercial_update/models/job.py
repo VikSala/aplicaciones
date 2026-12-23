@@ -185,6 +185,7 @@ class Job(models.Model):
     @api.model
     def _cron(self):
         service = self.sudo().with_context({}, bin_size=False)
+        service.env['ocu.config']._schedule()
         self.env.cr.execute('SELECT id FROM ocu_job ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED')
         row = self.env.cr.fetchone()
         if not row:
