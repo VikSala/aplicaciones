@@ -41,27 +41,26 @@ class Job(models.Model):
         if not cid:
             return Backend(env=cfg.env, company=cfg.company_id.id)
         conn = self.env['ocu.connection'].browse(cid).exists()
-        if not conn or conn.config_id != self.config_id or not conn.enabled or not conn.url:
+        if not conn or not conn.active or conn.config_id != self.config_id or not conn.enabled or not conn.url:
             raise Issue('La conexión de la ejecución ha cambiado.')
         return conn._backend()
 
     def _source(self, cfg):
         files = workbook.parse(cfg._documents())
         connections = self.config_id.connection_ids.filtered(lambda r: r.enabled and r.url)
-        ose = connections.filtered(lambda r: r.role == 'ose')
         legacy = connections.filtered(lambda r: r.role == 'legacy')
         targets = connections.filtered(lambda r: r.role == 'target')
         def key(conn):
             return (conn.url, conn.db, conn.remote_company)
         if len(set(map(key, targets))) != len(targets):
             raise Issue('Hay destinos repetidos. Revise las conexiones.')
-        if legacy and any(key(c)[:2] == key(legacy)[:2] for c in targets | ose):
+        if legacy and any(key(c)[:2] == key(legacy)[:2] for c in targets):
             raise Issue('Odoo 16 debe ser una fuente independiente de solo lectura.')
         base = self.env['ir.config_parameter'].get_param('web.base.url', '').rstrip('/').lower()
         if any(c.url == base and c.db == self.env.cr.dbname for c in connections):
             raise Issue('La base actual ya está incluida. Quite la conexión que apunta a este Odoo.')
         try:
-            quantities = self._db(cfg, ose.id if ose else 0).stock('OSE')
+            quantities = self._db(cfg, 0).stock('OSE')
         except Exception as exc:
             raise Issue('OSE · ' + reason(exc)) from None
         extra = {}
@@ -79,10 +78,8 @@ class Job(models.Model):
         if result['conflicts']:
             summary.append(f"Sin cambio de prefijo por conflicto ({len(result['conflicts'])}) · "
                            + ', '.join(result['conflicts'][:15]))
-        work = [dict(cid=0, label='Odoo actual', only_local=False)]
-        if ose and not any(key(c) == key(ose) for c in targets):
-            work.append(dict(cid=ose.id, label=ose.name, only_local=True))
-        work += [dict(cid=conn.id, label=conn.name, only_local=False) for conn in targets]
+        work = [dict(cid=0, label='OSE (Odoo actual)', verify_stock=True)]
+        work += [dict(cid=conn.id, label=conn.name) for conn in targets]
         result.pop('columns')
         result.pop('conflicts')
         result['upcoming'] = sorted(result['upcoming'])
@@ -100,11 +97,15 @@ class Job(models.Model):
     def _prepare(self, cfg):
         work = list(self.work)
         current = dict(work[self.position])
+        refresh = self.dataset.get('refresh', False)
         try:
             db = self._db(cfg, current['cid'])
             data = dict(self.dataset)
             data['upcoming'] = set(data['upcoming'])
-            plan, skipped = commercial.prepare(db, data, current['only_local'])
+            data['mirror'] = bool(current['cid'])
+            if refresh and db.company != current['company']:
+                raise Issue('Ha cambiado la compañía del usuario técnico.')
+            plan, skipped = commercial.prepare(db, data)
             if any(row['icon'] for row in plan) and not self.image:
                 self.image = self._load_image(cfg)
         except AccessError:
@@ -113,17 +114,42 @@ class Job(models.Model):
             raise Issue(current['label'] + ' · ' + reason(exc)) from None
         current.update(plan=plan, company=db.company)
         work[self.position] = current
-        label = current['label'] + (' (solo stock local)' if current['only_local'] else '')
+        label = current['label'] + (' (revisado)' if refresh else '')
         notes = self.notes + f"\n{label} · {sum(len(a['ids']) for a in plan)} registros con cambios."
         if skipped:
             notes += f" Plantillas omitidas por variantes incompatibles ({len(skipped)}) · " + ', '.join(skipped[:15])
         complete = self.position + 1 == len(work)
-        self.write(dict(work=work, notes=notes, position=0 if complete else self.position + 1))
-        if complete:
+        first = 1 if refresh else 0
+        self.write(dict(work=work, notes=notes, position=first if complete else self.position + 1))
+        if complete and (refresh or len(work) == 1):
             self.dataset = False
-        cfg._status(state='running' if complete else 'preparing', summary=notes)
+        cfg._status(state='running' if complete or refresh else 'preparing', summary=notes)
+
+    def _verify_stock(self, cfg):
+        # This runs in a new cron transaction after the last local batch commits.
+        saved = commercial.saved_stock(self._db(cfg, 0))
+        calculated = self.dataset['local']
+        confirmed = {s: saved[s] for s in calculated if s in saved}
+        if not confirmed:
+            raise Issue('No se pudo confirmar ninguna referencia del lote en OSE.')
+        differences = sum(confirmed.get(s) != qty for s, qty in calculated.items())
+        notes = self.notes + f'\nStock Alicante leído de OSE · {len(confirmed)} referencias.'
+        if differences:
+            notes += f' Se revisan los destinos por {differences} diferencias con el cálculo inicial.'
+            self.dataset = dict(self.dataset, local=confirmed, refresh=True)
+        else:
+            # The validated plans already contain the exact values read back.
+            self.dataset = False
+        self.notes = notes
+        cfg._status(summary=notes)
 
     def _apply(self, cfg):
+        if self.position and self.dataset:
+            if self.dataset.get('refresh'):
+                self._prepare(cfg)
+            else:
+                self._verify_stock(cfg)
+            return False
         current = self.work[self.position]
         plan = current['plan']
         label = current['label']
@@ -168,6 +194,8 @@ class Job(models.Model):
         try:
             with self.env.cr.savepoint():
                 cfg = job._active_config()
+                if job.work and not job.work[0].get('verify_stock'):
+                    raise Issue('El proceso se preparó con la versión anterior. Vuelva a pulsar Actualizar.')
                 if cfg.state == 'queued':
                     job._source(cfg)
                 elif cfg.state == 'preparing':

@@ -1,6 +1,6 @@
 # Actualizar Información Comercial
 
-**Odoo 18 Community · 18.0.1.0.1**
+**Odoo 18 Community · 18.0.1.0.3**
 
 Instale `stock_commercial_update` solo en el servidor desde el que se inicia el proceso. La compañía activa conserva sus propios Excel y conexiones. Cada ejecución se solicita con **Actualizar** en **Inventario → Configuración → Actualizar Información Comercial**.
 
@@ -31,13 +31,20 @@ Las medidas `(10 METER ROLL)` y `(5 METER ROLL)` dividen entre 10 y 5 y truncan 
 
 ## Conexiones
 
-El Odoo actual recibe la actualización completa. Las demás conexiones son opcionales. No debe indicar como destino la propia base desde la que se ejecuta el proceso.
+OSE es siempre el Odoo que ejecuta el proceso. Se leen sus existencias directamente y recibe la actualización completa. Se admite una única conexión opcional a Odoo 16 por compañía.
+
+Al actualizar, las antiguas conexiones de tipo OSE externa se archivan deshabilitadas. Si existen varias líneas de Odoo 16 se conserva la habilitada con URL y se archivan las sobrantes. Si había varias habilitadas con URL, revise la línea restante antes de activar Odoo 16.
+
+Las demás conexiones son opcionales. No debe indicar como destino la propia base desde la que se ejecuta el proceso.
 
 | Función | Comportamiento |
 |---|---|
-| OSE externa | Si OSE es este Odoo, omita la línea. Si OSE es otra base, indique su conexión. Lee las existencias de OSE y escribe allí el campo de stock local combinado, tal como hacía el script. Para aplicar también todo el proceso comercial en esa base añádala como destino con la misma URL, base e ID de compañía. |
 | Odoo 16 · Solo lectura | Solo suma las referencias de OSE cuya variante y plantilla están activas y cuya cantidad a mano (`qty_available`) es mayor que cero. Propone la compañía 2. Puede deshabilitar la línea, omitirla o vaciar su URL. Si la consulta falla, el proceso se detiene antes de escribir. Una consulta correcta sin coincidencias válidas aporta cero y el proceso continúa con OSE. |
 | Destino adicional | Añada una línea por cada Odoo que deba recibir las mismas cantidades, prefijos, mensajes e imágenes. Cada servidor necesita sus campos y permisos. Se actualizan referencias existentes. |
+
+**Stock Alicante en los destinos.** Primero se completa la actualización de OSE. En el siguiente lote se lee el campo `x_almacen_local` guardado en OSE por referencia. Todos los destinos reciben la misma lectura. Si el valor guardado difiere del cálculo, se vuelven a preparar los cambios de los destinos antes de enviar nada. Si falla la lectura, se detiene el envío. El Excel y las reglas de prefijos y avisos mantienen el cálculo inicial de la campaña.
+
+Una referencia sin correspondencia en OSE conserva su Stock Alicante en destino. Si existe en OSE con Stock Alicante cero, se transmite ese cero. Las existencias físicas de los destinos nunca se suman.
 
 **Stock local por referencia = existencias de OSE + existencias de Odoo 16.** Cuando se omite Odoo 16, solo se usa OSE. Una referencia individual ausente en Odoo 16 aporta cero. La lectura de OSE se mantiene sin cambios. En Odoo 16 se descartan los productos archivados y las cantidades nulas, cero o negativas antes de detectar duplicados. Si quedan dos variantes activas con stock positivo para la misma referencia, se solicita revisión. La compañía remota 0 elige la principal del usuario técnico.
 
@@ -46,7 +53,7 @@ Indique URL base sin ruta, base de datos, login y contraseña. Se admite HTTP o 
 ## Qué se modifica
 
 - Se usan `x_transit_stock_custom` para Madrid, `x_almacen1_custom` para Bulgaria y `x_almacen_local` para la suma. El módulo comprueba qué campos pertenecen a la plantilla o a la variante. Deben existir en los destinos. No crea campos manuales.
-- Para productos activos V-Tac se conserva la regla de poner a cero los valores comerciales sin dato de sustitución. Es imprescindible un fichero completo de stock, no una lista parcial de cambios. Primero se validan los libros y se preparan todos los destinos. Se escribe el valor final sin un vaciado masivo previo.
+- Para productos activos V-Tac se conserva la regla de poner a cero Madrid y Bulgaria sin dato de sustitución. Stock Alicante en los destinos solo se cambia si existe la referencia en OSE. Es imprescindible un fichero completo de stock, no una lista parcial de cambios. Primero se validan los libros y se preparan todos los destinos. Se escribe el valor final sin un vaciado masivo previo.
 - VS excluye descatalogados. VN excluye la lista inicial de SKU Page. Un descatalogado pasa a VZ si su stock local conocido es menor que 1, no hay stock positivo de Madrid ni de Bulgaria y no hay llegada prevista. Los demás permanecen en VD. Si una referencia recibe prefijos contradictorios, se omite el cambio de nombre.
 - Se sustituyen las dos primeras letras del prefijo entre corchetes, conservando el resto. Se respetan los nombres con `**` o `VQ226` y los nombres que carecen del prefijo esperado. Las plantillas con variantes que requieren cambios incompatibles se omiten y se indican en el resumen.
 - En nuevos VZ se desactiva la compra sin stock. Si no tienen `x_icono8`, se aplica el aviso del script, la nota interna, la visualización de disponibilidad y el umbral 100000. Se obtiene el binario de `ir.attachment` ID **433695** en origen para el icono y para la primera imagen de la galería. Las demás imágenes se desplazan una posición. Si ya hay una imagen llamada PRODUCTO DESCATALOGADO, no se duplica. Compruebe que el solicitante pueda leer el adjunto y que corresponda a la imagen esperada en esa base.

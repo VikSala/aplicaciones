@@ -25,7 +25,7 @@ def rel(value):
     return value[0] if isinstance(value, (tuple, list)) else value
 
 
-def stock_index(rows, where, *, available_only=False):
+def stock_index(rows, where, *, available_only=False, field="qty_available"):
     values = {}
     for row in rows:
         code = sku(row['default_code'])
@@ -33,7 +33,7 @@ def stock_index(rows, where, *, available_only=False):
             continue
         if available_only and not row['active']:
             continue
-        value = row['qty_available'] or 0
+        value = row[field] or 0
         if not isinstance(value, (int, float)) or not math.isfinite(value):
             raise Issue(f'{where}. Stock no válido para {code}.')
         if available_only and value <= 0:
@@ -42,6 +42,16 @@ def stock_index(rows, where, *, available_only=False):
             raise Issue(f'{where}. Hay varias variantes con la referencia {code}. Revise los duplicados.')
         values[code] = value
     return values
+
+
+def saved_stock(db):
+    # product.product also exposes template fields through delegated inheritance.
+    db.require(P, ['default_code', LOCAL])
+    rows = db.find(P, db.scope() + [('default_code', '!=', False)], ['default_code', LOCAL])
+    saved = stock_index(rows, 'Stock Alicante de OSE', field=LOCAL)
+    if not saved:
+        raise Issue('No se pudo verificar el Stock Alicante de OSE. Se detiene el envío a los destinos.')
+    return saved
 
 
 def quantities(ose, legacy):
@@ -74,7 +84,7 @@ def commercial_values(code, row, result):
     return {k: v for k, v in vals.items() if row.get(k) != v}, discontinued
 
 
-def build_plan(variants, templates, vtac, result, stock_fields, only_local=False):
+def build_plan(variants, templates, vtac, result, stock_fields):
     """Plan one write per distinct value set. Never let a variant overwrite its siblings."""
     referenced, families = {}, defaultdict(list)
     for row in variants:
@@ -85,7 +95,7 @@ def build_plan(variants, templates, vtac, result, stock_fields, only_local=False
             if code in referenced:
                 raise Issue(f'Referencia duplicada en destino ({code}). Revise las variantes.')
             referenced[code] = row
-    if not set(referenced).intersection(result['local'] if only_local else result['stock']):
+    if not set(referenced).intersection(result['stock']):
         raise Issue('No se encontró ninguna referencia común. Revise la compañía y los documentos.')
     grouped = defaultdict(list)
     warnings = []
@@ -100,11 +110,13 @@ def build_plan(variants, templates, vtac, result, stock_fields, only_local=False
         for row in siblings:
             code = sku(row['default_code'])
             desired = {}
-            if not only_local and tid in vtac and template['active']:
-                desired.update({ES: 0, BG: 0, LOCAL: 0})
+            if tid in vtac and template['active']:
+                desired.update({ES: 0, BG: 0})
+                if not result.get('mirror'):
+                    desired[LOCAL] = 0
             if code in result['local']:
                 desired[LOCAL] = result['local'][code]
-            if not only_local and code in result['stock'] and row['active']:
+            if code in result['stock'] and row['active']:
                 desired[ES], desired[BG] = result['stock'][code][:2]
             variant_values, shared = {}, {}
             for field, value in desired.items():
@@ -112,7 +124,7 @@ def build_plan(variants, templates, vtac, result, stock_fields, only_local=False
                 if (target.get(field) or 0) != value:
                     (shared if target is template else variant_values)[field] = value
             values, icon = ({}, False)
-            if not only_local and row['active'] and template['active']:
+            if row['active'] and template['active']:
                 values, icon = commercial_values(code, template, result)
             shared.update(values)
             edits.append((row['id'], variant_values, shared, icon))
@@ -129,23 +141,19 @@ def build_plan(variants, templates, vtac, result, stock_fields, only_local=False
     return plan, warnings
 
 
-def prepare(db, result, only_local=False):
-    fields = [LOCAL] if only_local else [LOCAL, ES, BG]
+def prepare(db, result):
+    fields = [LOCAL, ES, BG]
     meta_t = db.fields(T)
     owners = {key: T if key in meta_t else P for key in fields}
     db.require(P, ['default_code', 'product_tmpl_id', 'active'] + [k for k in fields if owners[k] == P])
-    if not only_local:
-        db.require(T, BASIC + EXTRA + ['product_brand_id'])
+    db.require(T, BASIC + EXTRA + ['product_brand_id'])
     variants = db.find(P, db.scope(), ['default_code', 'product_tmpl_id', 'active'] +
                        [key for key in fields if owners[key] == P])
     template_fields = ['active'] + [key for key in fields if owners[key] == T]
-    if not only_local:
-        template_fields += BASIC
+    template_fields += BASIC
     templates = {row['id']: row for row in db.find(T, db.scope(), template_fields)}
-    vtac = set()
-    if not only_local:
-        vtac = {row['id'] for row in db.find(T, db.scope() + [('product_brand_id.name', '=', 'V-Tac')], ['id'])}
-    plan, warnings = build_plan(variants, templates, vtac, result, owners, only_local)
+    vtac = {row['id'] for row in db.find(T, db.scope() + [('product_brand_id.name', '=', 'V-Tac')], ['id'])}
+    plan, warnings = build_plan(variants, templates, vtac, result, owners)
     if any(item['icon'] for item in plan):
         db.require(I, ['product_tmpl_id', 'sequence', 'name', 'image_1920'])
     return plan, warnings

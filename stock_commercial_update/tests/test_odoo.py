@@ -38,6 +38,16 @@ class TestCommercial(TransactionCase):
         self.assertTrue(self.cfg.result)
         self.assertEqual(self.remote.templates[0]['x_transit_stock_custom'], 2)
 
+    def test_connection_roles(self):
+        model = self.env['ocu.connection']
+        self.assertEqual(set(dict(model.fields_get(['role'])['role']['selection'])), {'target', 'legacy'})
+        for name in ('ALM', 'RedIce'):
+            model.create(dict(config_id=self.cfg.id, role='target', name=name, enabled=False))
+        vals = dict(config_id=self.cfg.id, role='legacy', name='Odoo 16', url='')
+        model.create(vals)
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            model.create(vals)
+
     def test_blank_legacy(self):
         connection = self.env['ocu.connection'].create(dict(
             config_id=self.cfg.id, role='legacy', name='Auxiliar', url=''))

@@ -203,11 +203,22 @@ class TestWorkbook(unittest.TestCase):
         self.assertEqual(by_id[2][c.ES], 0)
         self.assertNotIn(3, by_id)
 
+    def test_no_ose_match_preserves_alicante_even_for_vtac(self):
+        data = dict(self.result, local={'001': 0}, mirror=True)
+        rows = [variant('001'), variant('999', 12, 2)]
+        templates = {i: template(str(i), x_almacen_local=17, x_transit_stock_custom=3) for i in [1,2]}
+        plan, _ = c.build_plan(rows, templates, {1,2}, data, dict.fromkeys([c.ES,c.BG,c.LOCAL], c.T))
+        by_id = {i: a['values'] for a in plan for i in a['ids']}
+        self.assertEqual(by_id[1][c.LOCAL], 0)
+        self.assertNotIn(c.LOCAL, by_id[2])
+        self.assertEqual(by_id[2][c.ES], 0)
+
     def test_ose_only(self):
         rows = [variant('001')]
         result = dict(self.result, local={'001': 23})
-        plan, _ = c.build_plan(rows, {1: template('001')}, {1}, result, {c.LOCAL: c.P}, True)
-        self.assertEqual(plan, [dict(model=c.P, ids=[11], values={c.LOCAL:23}, icon=False)])
+        plan, _ = c.build_plan(rows, {1: template('001')}, {1}, result, {c.LOCAL: c.P, c.ES: c.T, c.BG: c.T})
+        self.assertIn(dict(model=c.P, ids=[11], values={c.LOCAL:23}, icon=False), plan)
+        self.assertTrue(any(step['values'].get(c.ES) == 2 for step in plan))
 
     def test_gallery_and_idempotence(self):
         db = Demo()
@@ -358,6 +369,9 @@ class Demo:
         return None
 
     def find(self, model, domain, fields):
+        if model == c.P and fields == ['default_code', c.LOCAL]:
+            return [dict(default_code=v['default_code'], x_almacen_local=self.templates[0][c.LOCAL])
+                    for v in self.variants]
         return {c.T: self.templates, c.I: self.images, c.P: self.variants}[model]
 
     def write(self, model, ids, vals):

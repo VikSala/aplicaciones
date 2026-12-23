@@ -104,8 +104,8 @@ class Workflow(unittest.TestCase):
         self.db = self.job.backends
         self.config = self.job.config_id
 
-    def test_external_ose_16_two_targets(self):
-        for i,role in enumerate(('ose','legacy','target','target'), 1):
+    def test_local_ose_16_two_targets(self):
+        for i,role in enumerate(('legacy','target','target'), 2):
             self.config.add(role, i)
         self.job.prepare_all()
         for db in self.db.values():
@@ -115,13 +115,55 @@ class Workflow(unittest.TestCase):
         book = load_workbook(BytesIO(base64.b64decode(self.config.result)))
         self.assertEqual(book['Odoo']['B2'].value, 5)
         book.close()
-        for i in [0,1,3,4]:
+        for i in [0,3,4]:
             self.assertEqual(self.db[i].templates[0][c.LOCAL], 5)
-            self.assertEqual(self.db[i].templates[0][c.ES], 0 if i == 1 else 2)
-        self.db[0].stock.assert_not_called()
-        self.db[1].stock.assert_called_once()
+            self.assertEqual(self.db[i].templates[0][c.ES], 2)
+        self.db[0].stock.assert_called_once_with('OSE')
+        self.db[1].stock.assert_not_called()
+        for i in [3,4]:
+            self.db[i].stock.assert_not_called()
+        self.assertEqual([item['cid'] for item in self.job.work], [0,3,4])
         self.db[2].stock.assert_called_once()
         self.db[2].write.assert_not_called()
+
+    def test_copy_saved_value_instead_of_calculation(self):
+        self.config.add('legacy', 2)
+        self.config.add('target', 3)
+        self.config.add('target', 4)
+        self.db[0].stock.return_value = {'001': 25}
+        self.db[2].stock.return_value = {'001': 15}
+        self.db[3].templates[0][c.LOCAL] = 40
+        self.job.prepare_all()
+        self.job._apply(self.config)
+        self.assertEqual(self.db[0].templates[0][c.LOCAL], 40)
+        # Simulate a server-side adjustment after the local write.
+        self.db[0].templates[0][c.LOCAL] = 38
+        self.job.apply_all()
+        for i in (3, 4):
+            self.assertEqual(self.db[i].templates[0][c.LOCAL], 38)
+            self.db[i].stock.assert_not_called()
+        self.db[2].stock.assert_called_once()
+
+    def test_copy_verified_zero(self):
+        self.config.add('target', 3)
+        self.db[0].stock.return_value = {'001': 0}
+        self.db[3].templates[0][c.LOCAL] = 19
+        self.job.prepare_all()
+        self.job.apply_all()
+        self.assertEqual(self.db[3].templates[0][c.LOCAL], 0)
+        self.assertIn('Stock Alicante leído de OSE', self.config.summary)
+        self.assertNotIn('diferencias', self.config.summary)
+
+    def test_failed_readback_blocks_all_destinations(self):
+        self.config.add('target', 3)
+        self.config.add('target', 4)
+        self.job.prepare_all()
+        self.job._apply(self.config)
+        self.db[0].find = Mock(return_value=[])
+        with self.assertRaisesRegex(rpc.Issue, 'Stock Alicante'):
+            self.job.apply_all()
+        for i in (3, 4):
+            self.assertEqual(self.db[i].templates[0][c.ES], 0)
 
     def test_blank_16_local_ose(self):
         self.config.add('legacy',2,url='')

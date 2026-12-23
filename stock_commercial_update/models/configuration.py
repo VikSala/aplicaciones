@@ -93,10 +93,6 @@ class Config(models.Model):
                 raise UserError(f'Adjunte el documento {title}.')
         if not self.env[T].has_access('write') or not self.env[P].has_access('write'):
             raise AccessError('Se necesitan permisos de modificación de productos.')
-        connections = self.sudo().connection_ids.filtered(lambda r: r.enabled and r.url)
-        for role in ('ose', 'legacy'):
-            if len(connections.filtered(lambda r: r.role == role)) > 1:
-                raise UserError('Configure una sola fuente OSE y una sola fuente Odoo 16.')
         self._status(state='queued', started=fields.Datetime.now(), requester_id=self.env.uid,
                      summary='En espera de validación de los documentos y las conexiones.')
         self.env['ocu.job'].sudo().with_context({}).create({'config_id': self.id})
@@ -120,8 +116,9 @@ class Connection(models.Model):
     config_id = fields.Many2one('ocu.config', required=True, ondelete='cascade')
     company_id = fields.Many2one(related='config_id.company_id', store=True, index=True)
     name = fields.Char('Nombre', required=True)
-    role = fields.Selection([('target', 'Destino adicional'), ('ose', 'OSE externa'),
+    role = fields.Selection([('target', 'Destino adicional'),
                              ('legacy', 'Odoo 16 · Solo lectura')], required=True, default='target', string='Función')
+    active = fields.Boolean(default=True)
     enabled = fields.Boolean('Habilitada', default=True)
     url = fields.Char('URL del Odoo', help='URL base. HTTP envía credenciales y datos sin cifrar.')
     db = fields.Char('Base de datos')
@@ -130,6 +127,14 @@ class Connection(models.Model):
         help='Cero usa la compañía principal del usuario técnico. En Odoo 16 se propone la compañía 2.')
     password = fields.Char('Password', compute='_blank', inverse='_keep', trim=False, copy=False)
     has_key = fields.Boolean('Credencial guardada', compute='_has_key')
+
+    @api.constrains('role', 'config_id', 'active')
+    def _check_single_legacy(self):
+        for rec in self:
+            if rec.active and rec.role == 'legacy' and self.sudo().search_count([
+                    ('config_id', '=', rec.config_id.id), ('role', '=', 'legacy'),
+                    ('active', '=', True), ('id', '!=', rec.id)]):
+                raise ValidationError('Solo se admite una conexión a Odoo 16 por compañía. Edite la existente.')
 
     @api.onchange('role')
     def _onchange_role(self):
@@ -229,8 +234,6 @@ class Connection(models.Model):
             if self.role == 'target':
                 db.require(T, BASIC + EXTRA + ['product_brand_id'])
                 db.require(P, [LOCAL, ES, BG])
-            elif self.role == 'ose':
-                db.require(P, [LOCAL])
         except Exception as exc:
             raise UserError(reason(exc)) from None
         return dict(type='ir.actions.client', tag='display_notification',
