@@ -8,6 +8,7 @@
                 <field name="company_id" groups="base.group_multi_company"/>
                 <field name="mode"/><field name="automatic"/>
                 <field name="state" widget="badge"/>
+                <field name="summary"/>
             </list>
         </field>
     </record>
@@ -18,7 +19,7 @@
             <form create="0" edit="0" delete="0">
                 <header>
                     <button name="action_retry" type="object" string="Reintentar destinos con incidencias"
-                            class="btn-primary" invisible="state != 'warning' or preview or mode not in ['single', 'pending']"/>
+                            class="btn-primary" invisible="state != 'warning' or not job_ids or preview or mode not in ['single', 'pending']"/>
                     <field name="state" widget="statusbar"/>
                 </header>
                 <sheet>
@@ -29,16 +30,19 @@
                         <group><field name="started"/><field name="finished"/><field name="user_id"/></group>
                         <group><field name="mode"/><field name="preview" invisible="not preview"/><field name="automatic"/></group>
                     </group>
-                    <separator string="Resultados por destino"/>
-                    <field name="job_ids">
+                    <div class="mb-3" invisible="not summary">
+                        <field name="summary" class="fw-bold" nolabel="1"/>
+                    </div>
+                    <separator string="Resultados por destino" invisible="not job_ids"/>
+                    <field name="job_ids" invisible="not job_ids">
                         <list decoration-danger="errors &gt; 0">
                             <field name="target_id"/><field name="created"/><field name="updated"/>
                             <field name="deleted"/><field name="archived"/><field name="skipped"/>
                             <field name="unchanged"/><field name="errors"/><field name="done"/>
                         </list>
                     </field>
-                    <separator string="Detalle de operaciones e incidencias"/>
-                    <field name="line_ids">
+                    <separator string="Detalle de operaciones e incidencias" invisible="not line_ids"/>
+                    <field name="line_ids" invisible="not line_ids">
                         <list decoration-danger="result == 'error'" decoration-warning="result == 'archive'">
                             <field name="target_id"/><field name="source_id"/><field name="sku"/><field name="result"/><field name="detail"/>
                         </list>

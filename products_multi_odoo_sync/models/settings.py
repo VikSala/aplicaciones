@@ -37,7 +37,7 @@ class Config(models.Model):
         'Hora diaria', default=3.0, required=True,
         help='Hora y minutos en la zona horaria del usuario de «Ejecutar como». '
              'Si no tiene una zona configurada se usa Europe/Madrid.')
-    last_auto_at = fields.Datetime('Último envío automático encolado', readonly=True, copy=False)
+    last_auto_at = fields.Datetime('Última ejecución automática', readonly=True, copy=False)
     next_run = fields.Datetime(
         'Próxima ejecución', compute='_compute_next_run', store=True, readonly=True,
         help='Odoo muestra la fecha en la zona horaria de quien consulta los ajustes.')

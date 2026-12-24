@@ -104,6 +104,50 @@ class TestProductsSync(TransactionCase):
             self.cfg.automatic = False
             self.assertFalse(self.cfg.next_run)
 
+    def _check_daily_history(self):
+        from datetime import datetime
+        from odoo import fields
+        runner = self.env['opos.run'].sudo()
+        self.env.user.tz = 'Europe/Madrid'
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 6)):
+            self.cfg.write(dict(automatic=True, runner_id=self.env.uid, daily_hour=8))
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 23, 7)):
+            runner.with_context(default_started=fields.Datetime.now())._schedule()
+            runner._schedule()
+            runs = runner.search([('company_id', '=', self.env.company.id), ('automatic', '=', True)])
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(runs.user_id, self.env.user)
+            self.assertEqual(runs.mode, 'pending')
+            self.assertTrue(runs.finished)
+            self.assertEqual(self.cfg.next_run, datetime(2026, 12, 24, 7))
+            self.assertFalse(self.remote.ops)
+            return runs
+
+    def test_quiet_day_is_logged(self):
+        self.events.search([('target_id', '=', self.target.id)]).unlink()
+        previous = self.target.last_ok
+        run = self._check_daily_history()
+        self.assertEqual(run.state, 'done')
+        self.assertEqual(run.summary, 'Sin cambios pendientes.')
+        self.assertTrue(run.job_ids.done)
+        self.assertEqual(self.target.last_ok, previous)
+
+    def test_excluded_events_are_kept(self):
+        events = self.events.search([('target_id', '=', self.target.id)])
+        self.assertTrue(events)
+        self.cfg.user_ids = self.env.ref('base.user_root' if self.env.uid != 1 else 'base.user_admin')
+        run = self._check_daily_history()
+        self.assertEqual(run.state, 'done')
+        self.assertIn('autores seleccionados', run.summary)
+        self.assertEqual(events.exists(), events)
+
+    def test_no_enabled_targets_is_visible(self):
+        self.target.enabled = False
+        run = self._check_daily_history()
+        self.assertEqual(run.state, 'warning')
+        self.assertFalse(run.job_ids)
+        self.assertIn('destinos habilitados', run.summary)
+
     def test_daily_bad_time(self):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.cfg.write(dict(daily_hour=24.0))

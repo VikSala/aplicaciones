@@ -1,6 +1,6 @@
 # Actualizar Odoos: Productos
 
-**18.0.1.0.16 · Odoo 18 Community · LGPL-3**
+**18.0.1.0.17 · Odoo 18 Community · LGPL-3**
 
 Envía el catálogo desde la compañía activa del Odoo de origen a una o varias bases mediante XML-RPC. Se instala solo en el origen y funciona de manera independiente del módulo de Contactos. Los destinos no necesitan un complemento receptor. Se comparan los datos en memoria sin generar libros Excel ni depender de un ordenador local.
 
@@ -17,7 +17,11 @@ En Ajustes active **Sincronizar automáticamente**, elija **Ejecutar como**, ind
 
 Se usa la zona horaria del usuario elegido y, si falta, Europe/Madrid. Odoo muestra **Próxima ejecución** en la zona horaria de quien consulta el formulario. La hora local se mantiene al cambiar de horario. Si la hora no existe ese día, se usa el primer minuto válido posterior. Si se repite, se usa la primera ocurrencia.
 
-Se procesan **Todos los cambios pendientes** de los destinos habilitados, con el filtro de autores y las bajas vinculadas. Cuando no hay cambios, la fecha avanza sin crear un envío vacío. Los envíos manuales no modifican el horario. Cambiar la hora después de un envío automático no produce un segundo envío automático ese mismo día.
+Se procesan **Todos los cambios pendientes** de los destinos habilitados, con el filtro de autores y las bajas vinculadas. Cada comprobación diaria deja un registro en el historial, incluso sin cambios. Los envíos manuales no modifican el horario. Cambiar la hora después de un envío automático no produce un segundo envío automático ese mismo día.
+
+La columna **Automática** identifica las ejecuciones diarias. **Resultado** muestra los cambios aplicados y las omisiones, o indica **Sin cambios pendientes**. Si todos los eventos quedan fuera del filtro de autores, el historial lo especifica y los eventos se conservan. Una comprobación sin cambios no contacta con los destinos ni modifica su fecha de último envío correcto. Si no hay destinos habilitados o el usuario está inactivo, se registra una incidencia.
+
+El historial conserva el límite de siete ejecuciones terminadas por compañía entre manuales y automáticas. Los envíos automáticos figuran a nombre de **Ejecutar como**. Los administradores de Ajustes pueden consultar los de sus compañías autorizadas. El nuevo registro se aplica desde la actualización y no reconstruye comprobaciones anteriores.
 
 El cron comprueba la cola cada minuto. Si hay otro envío en curso, espera a que termine. Si el servidor estuvo apagado, al volver se procesa una sola vez lo pendiente y se retoma la hora habitual al día siguiente.
 

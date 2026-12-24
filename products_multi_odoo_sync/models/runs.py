@@ -63,6 +63,7 @@ class Run(models.Model):
     include_delete = fields.Boolean('Procesar eliminaciones')
     source_id = fields.Integer()
     automatic = fields.Boolean('Automática')
+    summary = fields.Char('Resultado', readonly=True, copy=False)
     job_ids = fields.One2many('opos.job', 'run_id', string='Resumen por destino')
     line_ids = fields.One2many('opos.line', 'run_id', string='Detalle')
     state = fields.Selection([('queued', 'En cola'), ('running', 'En curso'),
@@ -94,7 +95,7 @@ class Run(models.Model):
         now = fields.Datetime.now()
         for cfg in self.env['opos.config'].search([('automatic', '=', True),
                 '|', ('next_run', '=', False), ('next_run', '<=', now)]):
-            if not cfg.next_run:
+            if not cfg.next_run or not cfg.runner_id:
                 # Missing schedules must never cause an immediate send on activation.
                 cfg._compute_next_run()
                 continue
@@ -103,17 +104,30 @@ class Run(models.Model):
                 # Keep the due slot until the current job finishes.
                 continue
             targets = cfg.target_ids.filtered('enabled')
+            runner = cfg.runner_id
+            problem = False
+            if not runner.active or runner.share or cfg.company_id not in runner.company_ids:
+                problem = 'Revise el usuario de «Ejecutar como» y su acceso a la compañía.'
+            elif not targets:
+                problem = 'No hay destinos habilitados.'
+            # Reserve one run per due slot, even if the event queue is empty.
+            run = self._start(cfg.company_id.id, runner.id, [] if problem else targets.ids,
+                              mode='pending', delete=True, automatic=True)
+            cfg.last_auto_at = run.started
+            if problem:
+                run._finish(summary=problem, warning=True)
+                continue
             domain = [('target_id', 'in', targets.ids)]
             if cfg.user_ids:
                 domain.append(('author_id', 'in', cfg.user_ids.ids))
-            if targets and cfg.runner_id and self.env['opos.event'].search_count(domain, limit=1):
-                run = self._start(cfg.company_id.id, cfg.runner_id.id, targets.ids,
-                                  mode='pending', delete=True, automatic=True)
-                # Recomputes next_run in the same transaction, also after a late start.
-                cfg.last_auto_at = run.started
-            else:
-                # Advance even on quiet days, without creating an empty history entry.
-                cfg._compute_next_run()
+            events = self.env['opos.event']
+            if not events.search_count(domain, limit=1):
+                # Complete locally. A quiet day does not prove a remote connection worked.
+                summary = 'Sin cambios pendientes.'
+                if cfg.user_ids and events.search_count(domain[:1], limit=1):
+                    summary = 'Sin cambios pendientes para los autores seleccionados.'
+                run.job_ids.write({'done': True})
+                run._finish(summary=summary)
 
     @api.model
     def _cron(self):
@@ -135,13 +149,25 @@ class Run(models.Model):
         if service.search_count([('state', 'in', ('queued', 'running'))]):
             service.env.ref(CRON)._trigger()
 
-    def _finish(self):
+    def _finish(self, *, summary=None, warning=False):
         retired = self.preview or self.mode not in dict(MODES)
-        bad = retired or any(j.errors for j in self.job_ids)
-        self.write({'state': 'warning' if bad else 'done', 'finished': fields.Datetime.now()})
+        bad = retired or warning or any(j.errors for j in self.job_ids)
+        if not summary:
+            if retired:
+                summary = 'Operación retirada.'
+            elif bad:
+                summary = 'Revise las incidencias por destino.'
+            else:
+                changes = sum(j.created + j.updated + j.deleted + j.archived for j in self.job_ids)
+                skipped = sum(j.skipped for j in self.job_ids)
+                summary = f'Cambios aplicados: {changes}. Omitidos: {skipped}.'
+        self.write({'state': 'warning' if bad else 'done', 'finished': fields.Datetime.now(),
+                    'summary': summary})
         stale = self.search([('company_id', '=', self.company_id.id),
                              ('state', 'in', ['done', 'warning'])], offset=7)
         stale.unlink()
+        if self.automatic and not bad and not any(j.last_id for j in self.job_ids):
+            return
         message = ('Revise las incidencias en Inventario → Sincronización de productos → Historial.'
                    if bad else 'Proceso completado. Consulte el historial en Inventario.')
         if retired:

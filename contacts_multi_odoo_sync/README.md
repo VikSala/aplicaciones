@@ -1,6 +1,6 @@
 # Actualizar Odoos: Contactos
 
-Módulo para Odoo 18 Community · 18.0.1.0.10 · LGPL-3
+Módulo para Odoo 18 Community · 18.0.1.0.11 · LGPL-3
 
 Distribuye los cambios de una compañía de origen a una o varias bases Odoo 18 mediante XML-RPC. Se instala **solo en el servidor de origen**. Los destinos usan la API estándar y no necesitan campos adicionales. Cada conexión tiene sus propios vínculos y pendientes. El ordenador desde el que se pulsa el botón se puede apagar una vez encolado el trabajo.
 
@@ -17,7 +17,11 @@ En Ajustes active **Sincronizar automáticamente**, elija **Ejecutar como**, ind
 
 Se usa la zona horaria del usuario elegido y, si falta, Europe/Madrid. Odoo muestra **Próxima ejecución** en la zona horaria de quien consulta el formulario. La hora local se mantiene al cambiar de horario. Si la hora no existe ese día, se usa el primer minuto válido posterior. Si se repite, se usa la primera ocurrencia.
 
-Se procesan **Todos los cambios pendientes** de los destinos habilitados, con el filtro de autores y las bajas vinculadas. Cuando no hay cambios, la fecha avanza sin crear un envío vacío. Los envíos manuales no modifican el horario. Cambiar la hora después de un envío automático no produce un segundo envío automático ese mismo día.
+Se procesan **Todos los cambios pendientes** de los destinos habilitados, con el filtro de autores y las bajas vinculadas. Cada comprobación diaria deja un registro en el historial, incluso sin cambios. Los envíos manuales no modifican el horario. Cambiar la hora después de un envío automático no produce un segundo envío automático ese mismo día.
+
+La columna **Automática** identifica las ejecuciones diarias. **Resultado** muestra los cambios aplicados y las omisiones, o indica **Sin cambios pendientes**. Si todos los eventos quedan fuera del filtro de autores, el historial lo especifica y los eventos se conservan. Una comprobación sin cambios no contacta con los destinos ni modifica su fecha de último envío correcto. Si no hay destinos habilitados o el usuario está inactivo, se registra una incidencia.
+
+El historial conserva el límite de siete ejecuciones terminadas por compañía entre manuales y automáticas. Los envíos automáticos figuran a nombre de **Ejecutar como**. Los administradores de Ajustes pueden consultar los de sus compañías autorizadas. El nuevo registro se aplica desde la actualización y no reconstruye comprobaciones anteriores.
 
 El cron comprueba la cola cada minuto. Si hay otro envío en curso, espera a que termine. Si el servidor estuvo apagado, al volver se procesa una sola vez lo pendiente y se retoma la hora habitual al día siguiente.
 
@@ -110,7 +114,7 @@ En **Contactos → Configuración → Ajustes**, los usuarios del grupo Ajustes 
 - Se envían nombre, tipo, dirección, país, provincia, NIF, cargo, teléfono, móvil, correo, web, idioma, notas internas, etiquetas, comercial y, si están disponibles, tarifa, condiciones de pago y posición fiscal. Los países y provincias se resuelven por código y los catálogos por nombre, con moneda para tarifas. Revise que las traducciones y los nombres coincidan. Las coincidencias ausentes o múltiples se notifican. No se envían documentos, contraseñas de usuarios, mensajes ni actividades. El contexto limita las notificaciones estándar, pero pueden intervenir automatizaciones propias de cada base.
 - **Archivar en origen** transmite el estado archivado y permite reactivar. **Eliminar en origen** deja una baja explícita. Solo se intenta eliminar la ficha remota si hay un vínculo verificado. Si Odoo rechaza la operación, se intenta archivar. Con dependientes se archiva directamente para protegerlos. Si cambia la identidad, desaparece la ficha o falla la red, se informa y se deja pendiente para revisión. El primer envío no puede reconstruir eliminaciones anteriores a la captura de eventos.
 - Se identifica cada número de cuenta normalizado. El vínculo conserva una huella, el ID remoto y su fecha de creación. Se añaden los números nuevos y se archivan los retirados previamente vinculados, sin sobrescribir un número ni transferir confianza para pagos. Las cuentas ajenas al vínculo se conservan. Se bloquean bajas de cuentas validadas o con estado de confianza desconocido y se informa de alteraciones en destino. El acceso parcial del solicitante a cuentas genera una incidencia.
-- Cada ejecución se procesa por lotes. La vista del historial se actualiza al recargar. Se envía un aviso en la sesión al finalizar. Cada compañía conserva sus siete últimas ejecuciones terminadas, incluidas las automáticas, con el detalle de operaciones e incidencias. Los usuarios ven sus ejecuciones y Ajustes ve todas las de sus compañías autorizadas. Los vínculos y pendientes son independientes de ese límite.
+- Cada ejecución se procesa por lotes. La vista del historial se actualiza al recargar. Los envíos finalizados generan un aviso en la sesión. Las comprobaciones automáticas sin pendientes se registran en silencio. Cada compañía conserva sus siete últimas ejecuciones terminadas, incluidas las automáticas, con el detalle de operaciones e incidencias. Los usuarios ven sus ejecuciones y Ajustes ve todas las de sus compañías autorizadas. Los vínculos y pendientes son independientes de ese límite.
 - Los destinos no comparten una transacción. Si una operación falla, los cambios ya aceptados pueden permanecer. Se continúa con las demás fichas o destinos. Un error de conexión inicial afecta al destino completo. **Reintentar destinos con incidencias** abre el asistente con el mismo alcance y los destinos afectados. Para reintentar solo los pendientes seleccione ese alcance. Un ID local cero indica una incidencia general.
 - Tras restaurar, sustituir o clonar bases, detenga los envíos y revise las correspondencias antes de reanudarlos. Una eliminación real solo puede revertirse recuperando datos de una copia de seguridad.
 
