@@ -1,8 +1,12 @@
 # Actualizar Odoos: Productos
 
-**18.0.1.0.17 · Odoo 18 Community · LGPL-3**
+**18.0.1.0.19 · Odoo 18 Community · LGPL-3**
 
 Envía el catálogo desde la compañía activa del Odoo de origen a una o varias bases mediante XML-RPC. Se instala solo en el origen y funciona de manera independiente del módulo de Contactos. Los destinos no necesitan un complemento receptor. Se comparan los datos en memoria sin generar libros Excel ni depender de un ordenador local.
+
+## Coincidencias en español
+
+Active **Español (España)** en ambas bases. Para las búsquedas por nombre, la sincronización manual y diaria y la vinculación manual usan `es_ES`. Se aplica a la comprobación de plantillas sin referencia, las categorías internas y públicas, las marcas, las etiquetas, las unidades y sus categorías, los atributos y valores de variantes, los proveedores, las monedas y los títulos de galería. Las referencias y los NIF se siguen comprobando como antes.
 
 ## Asistente de sincronización
 
@@ -148,7 +152,7 @@ Cada compañía tiene sus propias conexiones. Añada una línea por destino y gu
 | Base de datos | Nombre técnico de la base de destino. Evite alias que apunten al mismo destino o al origen. |
 | Usuario técnico y Password | Login y contraseña del usuario en destino. En blanco se conserva la credencial actual. |
 | ID de compañía remota | Cero usa la compañía principal del usuario técnico. En multicompañía conviene fijar un ID autorizado. |
-| Idioma común | Por defecto es_ES. Debe estar activo en las dos bases. Se usa al resolver nombres traducidos. |
+| Idioma común | Por defecto es_ES. Debe estar activo en las dos bases. Determina el idioma de los textos del producto y de la denominación de compra. Las búsquedas usan siempre `es_ES`. |
 | Autores | Vacío admite todos. Uno o más usuarios restringen el envío al último autor pendiente de la plantilla, variante, tarifa o atributo. Si no hay evento se usa el último editor de la plantilla. |
 | Programación | Desactivada inicialmente. Al activarla, seleccione un usuario y la hora diaria. Procesa pendientes e incluye bajas vinculadas. |
 
@@ -185,7 +189,7 @@ También se gestionan nombre, descripciones interna, de venta y compra, favorito
 ## Identidad, variantes e incidencias
 
 - Cada variante, incluidas las archivadas, necesita una referencia interna única, sin espacios extremos. Se conservan ceros iniciales. La primera búsqueda comprueba los SKU en las variantes remotas y agrupa por plantilla. Si hay varias plantillas candidatas, referencias vacías o duplicadas, la operación se detiene para ese producto. Nunca se empareja exclusivamente por nombre.
-- Tras un envío real queda una equivalencia local por destino con ID remoto, fecha de creación y referencias verificadas. Así se puede cambiar una referencia sin generar una segunda plantilla. Para resolver una incidencia utilice **Vincular ficha** en Ajustes con el ID de la plantilla remota y su nombre exacto en el idioma configurado. No use el ID de una variante. Sustituir un vínculo reinicia el seguimiento de sus líneas. Sincronice de nuevo antes de tramitar bajas.
+- Tras un envío real queda una equivalencia local por destino con ID remoto, fecha de creación y referencias verificadas. Así se puede cambiar una referencia sin generar una segunda plantilla. Para resolver una incidencia utilice **Vincular ficha** en Ajustes con el ID de la plantilla remota y su nombre exacto en español. No use el ID de una variante. Sustituir un vínculo reinicia el seguimiento de sus líneas. Sincronice de nuevo antes de tramitar bajas.
 - Las categorías interna y web se resuelven por jerarquía. Deben existir en destino. Las unidades deben coincidir en nombre, categoría y factor. Los tipos y unidades incompatibles requieren revisión. No se convierten monedas de compañía automáticamente. La marca, las etiquetas y los atributos o valores ausentes se pueden crear si el modelo existe y hay permisos.
 - Se agrupan todos los valores en una línea por atributo. Los SKU, códigos de barras, costes e imágenes de las variantes se asignan por combinación de atributo y valor. Se comparan los suplementos de precio salvo si se conserva el PVP local. Los modos de generación incompatibles, productos combinados, altas dinámicas, combinaciones excluidas o cambios que podrían destruir variantes requieren preparación manual.
 - Al procesar una ficha prevalece el origen, incluidos los vaciados. Los cambios hechos exclusivamente en destino se corrigen al reenviar la ficha. Los cambios directos sobre una imagen de galería o el nombre de un catálogo relacionado que no guarden la plantilla pueden requerir un envío individual.

@@ -17,6 +17,55 @@ class Handler(SimpleXMLRPCRequestHandler):
 
 
 class TestLoopback(unittest.TestCase):
+    def test_spanish_name_queries_are_independent_of_login(self):
+        from unittest.mock import Mock
+        client = e.Client.__new__(e.Client)
+        client.db, client.uid, client.password = 'demo', 8, 'test'
+        client.ctx = {'lang': 'en_US', 'allowed_company_ids': [4]}
+        client.cache = {'test': 'English'}
+        client.api = Mock()
+        client.api.execute_kw.return_value = [{'id': 12, 'code': 'es_ES'}]
+        env = {'res.lang': Mock()}
+        names = e.name_client(client, env)
+        for model in ('product.template', 'product.attribute', 'product.category', 'product.tag', 'uom.uom', 'product.image'):
+            names.find(model, [('name', '=', 'Prueba')], ['id'])
+            context = client.api.execute_kw.call_args[0][-1]['context']
+            self.assertEqual(context, {'lang': 'es_ES', 'allowed_company_ids': [4]})
+        self.assertFalse(names.cache)
+        self.assertEqual(client.ctx['lang'], 'en_US')
+        self.assertEqual(names.with_language('fr_FR').ctx['lang'], 'fr_FR')
+        self.assertEqual(names.ctx['lang'], 'es_ES')
+
+    def test_currency_uses_spanish_after_validation(self):
+        from unittest.mock import Mock
+        client = e.Client.__new__(e.Client)
+        client.db, client.uid, client.password, client.company = 'demo', 8, 'test', 4
+        client.ctx = {'lang': 'en_US', 'allowed_company_ids': [4]}
+        client.api = Mock()
+        client.api.execute_kw.side_effect = [
+            [{'code': 'es_ES'}], [{'currency_id': [3, 'EUR']}], [{'name': 'EUR'}]]
+        names = e.name_client(client, {'res.lang': Mock()})
+        self.assertEqual(names.currency, 'EUR')
+        self.assertEqual(names.currency, 'EUR')
+        calls = client.api.execute_kw.call_args_list
+        self.assertEqual([c.args[3] for c in calls], ['res.lang', 'res.company', 'res.currency'])
+        self.assertEqual(calls[-1].args[-1]['context']['lang'], 'es_ES')
+
+    def test_missing_spanish_stops_before_writing(self):
+        from unittest.mock import Mock
+        client, lang = Mock(), Mock()
+        lang.search.return_value = False
+        with self.assertRaisesRegex(e.Issue, 'en origen'):
+            e.name_client(client, {'res.lang': lang})
+        client.find.assert_not_called()
+        lang.search.return_value = True
+        client.find.return_value = []
+        with self.assertRaisesRegex(e.Issue, 'en destino'):
+            e.name_client(client, {'res.lang': lang})
+        client.with_language.assert_not_called()
+        client.create.assert_not_called()
+        client.write.assert_not_called()
+
     def test_allowed(self):
         for url in ('http://localhost:8070', 'http://127.0.0.1:8069', 'http://[::1]:8071', 'https://example.invalid'):
             self.assertEqual(e.endpoint(url + '/'), url)

@@ -87,6 +87,175 @@ class Lifecycle(TestCase):
                       env={'ocos.link': self.links, 'ir.config_parameter': NS(get_param=lambda name: 'DB')})
         self.s = transfer.Transfer(self.job, self.p)
 
+    def _fiscal(self, rows, local=('es_ES', 'en_US'), remote=('es_ES', 'en_US')):
+        from unittest.mock import Mock
+        key = 'property_account_position_id'
+        self.s.meta[key] = {}
+        def search_lang(domain, limit):
+            self.assertEqual(domain, [('active', '=', True), ('code', '=', 'es_ES')])
+            self.assertEqual(limit, 1)
+            return 'es_ES' in local
+        rec = NS(id=47, name='Domestic', env={'res.lang': NS(search=search_lang)})
+        names = {'es_ES': 'Nacional', 'en_US': 'Domestic'}
+        rec.with_context = Mock(side_effect=lambda lang: NS(name=names[lang]))
+        self.p._fields[key] = rec
+        self.remote.rows['res.lang'] = [dict(code=lang, active=True) for lang in remote]
+        original = self.remote.fields
+        self.remote.fields = lambda m: (dict(name={}, active={}, company_id={})
+                                        if m == 'account.fiscal.position' else original(m))
+
+        def find(lang, model, domain, fields, limit):
+            self.assertEqual(model, 'account.fiscal.position')
+            self.assertEqual(lang, 'es_ES')
+            self.assertEqual(fields, ['id', 'name'] if domain[2][2] else ['id'])
+            self.assertEqual(domain[0], ('name', '=', names[lang]))
+            self.assertEqual(domain[1], ('company_id', 'in', [False, 1]))
+            self.assertEqual(domain[2][:2], ('active', '='))
+            return [dict(id=rid, name=values[lang]) for rid, company, active, values in rows
+                    if company in domain[1][2] and active == domain[2][2]
+                    and values.get(lang) == names[lang]][:limit]
+        original_find = self.remote.find
+        self.remote.with_language = Mock(return_value=self.remote)
+        self.s.client = e.name_client(self.remote, rec.env)
+        lang = self.remote.with_language.call_args[0][0]
+        self.remote.find = lambda model, *args, **kw: (
+            find(lang, model, *args, **kw) if model == 'account.fiscal.position'
+            else original_find(model, *args, **kw))
+        return key
+
+    def test_fiscal_other_user_language_and_company(self):
+        key = self._fiscal([(47, 2, True, {'es_ES': 'Nacional'}),
+                            (15, 1, True, {'es_ES': 'Nacional', 'en_US': 'National'})])
+        self.assertEqual(self.s.send(self.p)[0], 'create')
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key], 15)
+        self.assertEqual(self.s.send(self.p)[0], 'same')
+        self.remote.with_language.assert_called_once_with('es_ES')
+        self.p._fields[key].with_context.assert_called_once_with(lang='es_ES')
+
+    def test_same_fiscal_id_in_two_languages(self):
+        key = self._fiscal([(782, False, True, {'es_ES': 'Nacional', 'en_US': 'Domestic'})])
+        self.assertEqual(self.s.send(self.p)[0], 'create')
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key], 782)
+
+    def test_fiscal_missing_then_retry_existing_partner(self):
+        rows = []
+        key = self._fiscal(rows)
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('Contacto creado en destino (ID 100)', detail)
+        self.assertIn('Posición fiscal', detail)
+        self.assertIn('No hay coincidencia activa', detail)
+        self.assertNotIn(key, self.remote.ops[0][1])
+        self.assertEqual(self.links.row.remote_id, 100)
+        self.remote.rows[e.PARTNER][0][key] = False
+        rows.append((95, 1, True, {'es_ES': 'Nacional'}))
+        self.assertEqual(self.s.send(self.p)[0], 'update')
+        self.assertEqual(self.remote.ops[-1], ('write', 100, {key: 95}))
+        self.assertEqual(self.s.send(self.p)[0], 'same')
+        self.assertEqual(len(self.remote.rows[e.PARTNER]), 1)
+
+    def test_fiscal_archived_preserves_existing_destination_value(self):
+        self.s.send(self.p)
+        key = self._fiscal([(1, 1, False, {'es_ES': 'Nacional'})])
+        self.remote.rows[e.PARTNER][0][key] = [99, 'Destino']
+        self.remote.ops.clear()
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('archivada', detail)
+        self.assertFalse(self.remote.ops)
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key][0], 99)
+
+    def test_only_spanish_wins_when_english_points_to_another_id(self):
+        key = self._fiscal([(1, 1, True, {'es_ES': 'Nacional', 'en_US': 'National'}),
+                            (2, 1, True, {'es_ES': 'Otra', 'en_US': 'Domestic'})])
+        self.assertEqual(self.s.send(self.p)[0], 'create')
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key], 1)
+        self.remote.with_language.assert_called_once_with('es_ES')
+
+    def test_english_only_match_does_not_change_fiscal_position(self):
+        self.s.send(self.p)
+        key = self._fiscal([(2, 1, True, {'es_ES': 'Otra', 'en_US': 'Domestic'})])
+        self.remote.rows[e.PARTNER][0][key] = [99, 'Posición previa']
+        self.remote.ops.clear()
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('nombre en español', detail)
+        self.assertFalse(self.remote.ops)
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key][0], 99)
+
+    def test_fiscal_rejects_mismatched_label_returned_by_destination(self):
+        from unittest.mock import Mock
+        key = self._fiscal([])
+        original_find = self.remote.find
+        self.remote.find = lambda model, *args, **kw: (
+            [dict(id=1, name='Domestic')] if model == 'account.fiscal.position'
+            else original_find(model, *args, **kw))
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('No coincide el nombre en español', detail)
+        self.assertNotIn(key, self.remote.ops[0][1])
+
+    def test_fiscal_two_exact_names_in_same_language(self):
+        key = self._fiscal([(i, 1, True, {'es_ES': 'Nacional'}) for i in [31, 32]])
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('varias coincidencias', detail)
+        self.assertNotIn(key, self.remote.ops[0][1])
+
+    def test_fiscal_spanish_inactive_at_source(self):
+        with self.assertRaisesRegex(e.Issue, 'es_ES.*en origen'):
+            self._fiscal([], local=('en_US',), remote=('es_ES',))
+        self.assertFalse(self.remote.ops)
+        self.remote.with_language.assert_not_called()
+
+    def test_fiscal_spanish_inactive_at_destination(self):
+        with self.assertRaisesRegex(e.Issue, 'es_ES.*en destino'):
+            self._fiscal([(42, 1, True, {'en_US': 'Domestic'})], remote=('en_US',))
+        self.assertFalse(self.remote.ops)
+        self.remote.with_language.assert_not_called()
+
+    def test_payment_terms_price_list_and_parent_tags_in_spanish(self):
+        self.remote.fields = lambda model: {'name': {}, 'active': {}}
+        keys = ('property_payment_term_id', 'property_supplier_payment_term_id',
+                'property_product_pricelist')
+        self.p._fields.update(dict(zip(keys, [NS(name='Al contado'), NS(name='30 días'),
+                                              NS(name='General', currency_id=NS(name='EUR'))])))
+        self.s.meta.update(dict.fromkeys(keys, {}))
+        self.remote.rows['account.payment.term'] = [
+            dict(id=19, name='Immediate Payment', active=True),
+            dict(id=22, name='Al contado', active=True), dict(id=29, name='30 días', active=True)]
+        self.remote.rows['product.pricelist'] = [
+            {'id': 42, 'name': 'General', 'currency_id.name': 'EUR', 'active': True},
+            {'id': 43, 'name': 'General', 'currency_id.name': 'USD', 'active': True}]
+        self.p.category_id = [NS(name='Iluminación', parent_id=NS(name='Clientes'))]
+        self.remote.rows['res.partner.category'] = [
+            {'id': 89, 'name': 'Iluminación', 'parent_id.name': 'Clientes'},
+            {'id': 90, 'name': 'Iluminación', 'parent_id.name': 'Otros'}]
+        warnings, changes = [], {}
+        vals = self.s.values(self.p, False, warnings)
+        self.s.tags(self.p, {}, changes)
+        self.assertEqual(warnings, [])
+        self.assertEqual([vals[key] for key in keys], [22, 29, 42])
+        self.assertEqual(changes['category_id'], [[6, 0, [89]]])
+
+    def test_fiscal_spanish_only_and_contact_language_preserved(self):
+        self.p._fields['lang'] = 'en_US'
+        key = self._fiscal([(7, 1, True, {'es_ES': 'Nacional'})],
+                           local=('es_ES',), remote=('es_ES',))
+        self.assertEqual(self.s.send(self.p)[0], 'create')
+        self.assertEqual(self.remote.rows[e.PARTNER][0][key], 7)
+        self.assertEqual(self.remote.rows[e.PARTNER][0]['lang'], 'en_US')
+
+    def test_fiscal_local_read_denied(self):
+        from unittest.mock import Mock
+        key = self._fiscal([])
+        self.p._fields[key].with_context = Mock(side_effect=PermissionError('private'))
+        status, detail = self.s.send(self.p)
+        self.assertEqual(status, 'error')
+        self.assertIn('permisos de lectura del usuario de origen', detail)
+        self.assertNotIn('private', detail)
+        self.assertNotIn(key, self.remote.ops[0][1])
+
     def test_html_preview_creation_and_update(self):
         try:
             from markupsafe import Markup

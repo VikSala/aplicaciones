@@ -73,12 +73,17 @@ def verified_vendor(client, source_id, vat, remote_id):
 
 
 class Catalog:
-    def __init__(self, client, target, preview, links, seed_optima=False):
+    def __init__(self, client, target, preview, links, seed_optima=False, content_client=None):
         self.c, self.t, self.preview, self.links = client, target, preview, links
+        self.content = content_client or client
         self.memo = {}
         self.seed_optima = seed_optima
         self.vendor_map = {m.partner_id.id: m.remote_id for m in target.vendor_match_ids} if target.vendors else {}
         self.virtual = 0
+
+    def _payload(self, model):
+        # Gallery titles and catalogue labels are lookup keys. Keep them in Spanish.
+        return self.content if model in (TEMPLATE, SELLER) else self.c
 
     def create(self, model, vals):
         vals = prepare_values('Alta', model, vals, self.preview)
@@ -86,7 +91,7 @@ class Catalog:
             self.virtual -= 1
             return self.virtual
         try:
-            return self.c.create(model, vals)
+            return self._payload(model).create(model, vals)
         except Exception as exc:
             raise operation_error(exc, 'Alta', model, vals) from None
 
@@ -96,7 +101,7 @@ class Catalog:
         vals = prepare_values('Actualización', model, vals, self.preview)
         if not self.preview:
             try:
-                self.c.write(model, rid, vals)
+                self._payload(model).write(model, rid, vals)
             except Exception as exc:
                 raise operation_error(exc, 'Actualización', model, vals, rid) from None
 
@@ -325,7 +330,7 @@ class Catalog:
     def verify_optima(self, rid, line_id, vals):
         fields = ['product_tmpl_id', 'product_id', 'partner_id', 'company_id',
                   'product_name', 'product_code', 'min_qty', 'price']
-        row = self.c.one(SELLER, line_id, fields)
+        row = self.content.one(SELLER, line_id, fields)
         if not row:
             raise Issue(f'Óptima. No se pudo releer la tarifa ID {line_id} en la plantilla {rid}.')
         different = changed({key: vals[key] for key in fields}, row, SELLER)
@@ -429,7 +434,8 @@ class Catalog:
                     domain.append(('id', '=', old[key]['id']))
                 else:
                     domain += [(k, '=', vals[k]) for k in keys]
-                row = unique(self.c.find(model, domain, list(vals) + ['create_date']), label) if rid > 0 else None
+                row = unique(self._payload(model).find(
+                    model, domain, list(vals) + ['create_date']), label) if rid > 0 else None
                 if key in old and (not row or row['create_date'] != old[key]['stamp']):
                     raise Issue('Línea vinculada ausente o sustituida.')
                 if (model == SELLER and key in old and old[key].get('supplier') == item['supplier']
@@ -486,7 +492,8 @@ class Catalog:
         self.notes, self.warnings = [], list(data['warnings'])
         self.planned_sellers = []
         self.codes = check_skus(data['variants'])
-        row = locate(self.c, self.codes, link, data['name'], allow_recreate=allow_recreate)
+        row = locate(self.c, self.codes, link, data.get('lookup_name', data['name']),
+                     allow_recreate=allow_recreate)
         # Keep the old link intact until the destination confirms the new template.
         # Neither the preview nor the new product may reuse obsolete child IDs.
         previous = link if link and not row else None
@@ -519,7 +526,8 @@ class Catalog:
                 raise Issue('Ha cambiado el contacto de Óptima. Revise las tarifas pendientes del alta.')
         vals = self.values(data, row)
         if row:
-            remote = guard(self.c, self.c.one(TEMPLATE, rid, list(set(IDENTITY + list(vals)))), row['create_date'])
+            remote = guard(self.c, self.content.one(TEMPLATE, rid, list(set(IDENTITY + list(vals)))),
+                           row['create_date'])
             delta = changed(vals, remote, TEMPLATE)
             if {'uom_id','uom_po_id','type'} & set(delta):
                 raise Issue('Diferencia en tipo o unidades de medida. Revise la plantilla antes de actualizar.')

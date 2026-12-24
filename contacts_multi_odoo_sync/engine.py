@@ -1,4 +1,5 @@
 """Portable XML-RPC adapter and reconciliation rules. No imports from Odoo."""
+from copy import copy
 import hashlib
 import math
 from datetime import date, datetime
@@ -12,6 +13,19 @@ from urllib.parse import urlsplit
 
 class Issue(Exception):
     """Only locally defined messages without credentials or customer values."""
+
+
+NAME_LANG = 'es_ES'
+
+
+def name_client(client, env):
+    # Set the lookup language once per connection, before matching or writing.
+    active = [('active', '=', True), ('code', '=', NAME_LANG)]
+    if not env['res.lang'].search(active, limit=1):
+        raise Issue('Active el español (es_ES) en origen.')
+    if not client.find('res.lang', active, ['code'], limit=1):
+        raise Issue('Active el español (es_ES) en destino.')
+    return client.with_language(NAME_LANG)
 
 
 def endpoint(url):
@@ -101,6 +115,13 @@ class Client:
         self.ctx['allowed_company_ids'] = [self.company]
         self.companies = {x['partner_id'][0] for x in self.find(
             'res.company', [], ['partner_id'], 0) if x['partner_id']}
+
+    def with_language(self, code):
+        """Share authentication, never change the language for unrelated requests."""
+        scoped = copy(self)
+        scoped.ctx = dict(self.ctx, lang=code)
+        scoped.cache = {}
+        return scoped
 
     def call(self, model, method, args, **kwargs):
         try:

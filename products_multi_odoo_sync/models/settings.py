@@ -3,7 +3,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from ..catalog import (DEFAULT_OPTIMA_EXCLUDED_DOMAIN, optima_enabled, optima_host,
                        optima_partner, verified_vendor)
 from ..daily_schedule import clock_minutes, next_daily
-from ..engine import Client, Issue, endpoint, error_text, guard, IDENTITY, TEMPLATE
+from ..engine import NAME_LANG, name_client, Client, Issue, endpoint, error_text, guard, IDENTITY, TEMPLATE
 
 ADMIN = 'base.group_system'
 
@@ -141,7 +141,8 @@ class Target(models.Model):
     vendor_match_ids = fields.One2many(
         'opos.vendor.match', 'target_id', string='Equivalencias de proveedores', groups=ADMIN, copy=False)
     clean_lines = fields.Boolean('Retirar líneas vinculadas de tarifa y galería eliminadas', groups=ADMIN)
-    language = fields.Char('Idioma común', default='es_ES', required=True, groups=ADMIN)
+    language = fields.Char('Idioma común', default=NAME_LANG, required=True, groups=ADMIN,
+                           help='Idioma de los textos del producto. Las búsquedas por nombre usan siempre es_ES.')
     last_ok = fields.Datetime('Último envío sin errores', readonly=True)
     _sql_constraints = [('unique_endpoint', 'unique(url,db,remote_company,company_id)',
                          'Ya se ha configurado este destino.')]
@@ -222,10 +223,13 @@ class Target(models.Model):
         client = Client(self.url, self.db, self.login, self._credential().secret, self.remote_company)
         if 'opos_can_sync' in client.fields(TEMPLATE):
             raise Issue('El destino también tiene el módulo de origen. Compruebe que no es la misma base.')
-        if not client.find('res.lang', [('code', '=', self.language), ('active', '=', True)], ['id']):
-            raise Issue('El idioma configurado no está activo en destino.')
-        client.ctx['lang'] = self.language
-        client.cache.clear()
+        client = name_client(client, self.env)
+        if self.language != NAME_LANG:
+            domain = [('code', '=', self.language), ('active', '=', True)]
+            if not self.env['res.lang'].search(domain, limit=1):
+                raise Issue('El idioma de los textos del producto no está activo en origen.')
+            if not client.find('res.lang', domain, ['id'], limit=1):
+                raise Issue('El idioma de los textos del producto no está activo en destino.')
         return client
 
     def action_test(self):
@@ -287,7 +291,7 @@ class Bind(models.TransientModel):
     target_id = fields.Many2one('opos.target', required=True, string='Destino')
     template_id = fields.Many2one(TEMPLATE, required=True, string='Producto local')
     remote_id = fields.Integer('ID remoto', required=True)
-    expected_name = fields.Char('Nombre exacto en destino', required=True)
+    expected_name = fields.Char('Nombre exacto en español en destino', required=True)
     replace_link = fields.Boolean('Sustituir el vínculo anterior tras revisar ambas fichas')
 
     def action_link(self):
@@ -301,7 +305,7 @@ class Bind(models.TransientModel):
             client = self.target_id._client()
             row = guard(client, client.one(TEMPLATE, self.remote_id, IDENTITY))
             if row['name'] != self.expected_name:
-                raise Issue('El nombre remoto no coincide.')
+                raise Issue('El nombre en español del destino no coincide.')
         except Exception as exc:
             raise UserError(error_text(exc)) from None
         links = self.env['opos.link'].sudo()

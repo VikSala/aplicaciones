@@ -1,5 +1,5 @@
 """Adapter from the current user's ORM records to a portable product snapshot."""
-from ..engine import (TEMPLATE, VARIANT, IMAGE, SELLER, Issue, check_skus, remove, error_text)
+from ..engine import (NAME_LANG, TEMPLATE, VARIANT, IMAGE, SELLER, Issue, check_skus, remove, error_text)
 from ..catalog import Catalog
 
 BASIC = ['name', 'active', 'sale_ok', 'purchase_ok', 'is_favorite', 'description',
@@ -48,7 +48,7 @@ def gallery(p, variants):
                  sequence=r.sequence) for r in rows]
 
 
-def vendors(p, company, excluded):
+def vendors(p, company, excluded, language):
     model = p.env[SELLER]
     domain = [('product_tmpl_id', '=', p.id), ('company_id', 'in', [False, company.id])]
     if 'active' in model._fields:
@@ -60,7 +60,8 @@ def vendors(p, company, excluded):
     for r in rows:
         if r.partner_id.id in excluded:
             continue
-        vals = {k: source_value(r, SELLER, k) for k in ('price','product_code','product_name','min_qty',
+        content = r.with_context(lang=language)
+        vals = {k: source_value(content, SELLER, k) for k in ('price','product_code','product_name','min_qty',
                 'delay','sequence','discount') if k in r._fields}
         vals.update(date_start=str(r.date_start) if r.date_start else False,
                     date_end=str(r.date_end) if r.date_end else False)
@@ -71,8 +72,12 @@ def vendors(p, company, excluded):
 
 
 def snapshot(p, target, company):
+    # Relational names, including variant keys, follow the same locale as remote searches.
+    p = p.with_context(lang=NAME_LANG)
+    company = company.with_context(lang=NAME_LANG)
+    content = p if target.language == NAME_LANG else p.with_context(lang=target.language)
     variants = p.env[VARIANT].search([('product_tmpl_id', '=', p.id)])
-    data = dict(name=p.name, type=p.type, shared=not p.company_id,
+    data = dict(name=content.name, lookup_name=p.name, type=p.type, shared=not p.company_id,
         category=path(p.categ_id), unit=unit(p.uom_id), purchase_unit=unit(p.uom_po_id),
         price=p.list_price, currency=company.currency_id.name, variants=[], attributes=[],
         values={}, relations={}, groups={}, warnings=[], gallery=None, vendors=None)
@@ -111,7 +116,7 @@ def snapshot(p, target, company):
         elif f.type in ('one2many', 'many2many', 'reference'):
             data['warnings'].append('Tipo personalizado no admitido: ' + key)
         else:
-            data['values'][key] = source_value(p, TEMPLATE, key)
+            data['values'][key] = source_value(content, TEMPLATE, key)
     if 'product_brand_id' in p._fields:
         data['relations']['product_brand_id'] = (p._fields['product_brand_id'].comodel_name,
                                                   p.product_brand_id.name or False)
@@ -129,7 +134,7 @@ def snapshot(p, target, company):
             values=[(v.name, prices.get(v.id, 0.0)) for v in line.value_ids]))
     if target.vendors:
         try:
-            data['vendors'] = vendors(p, company, target.excluded_ids.ids)
+            data['vendors'] = vendors(p, company, target.excluded_ids.ids, target.language)
         except Exception as exc:
             data['warnings'].append('Proveedores: ' + error_text(exc))
     if target.gallery:
@@ -148,7 +153,9 @@ class Transfer:
         self.preview = job.run_id.preview
         self.allow_recreate = job.run_id.mode == 'single' and not job.run_id.automatic
         self.company = local.env.company
-        self.catalog = Catalog(self.client, self.target, self.preview, self.links,
+        content = (self.client if self.target.language == NAME_LANG
+                   else self.client.with_language(self.target.language))
+        self.catalog = Catalog(self.client, self.target, self.preview, self.links, content_client=content,
                                seed_optima=self.target._optima_enabled())
         self.label = False
 

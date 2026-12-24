@@ -51,6 +51,10 @@ class Remote:
         self.add('res.partner', id=44, name='Fábrica', active=True, vat='ES123',
                  company_id=False, parent_id=False)
 
+    def with_language(self, code):
+        # The single-language Odoo fixture shares the same records for every locale.
+        return self
+
     def add(self, model, **vals):
         row = dict(id=len(self.db[model])+100, create_date='2026-01-02 12:00:00')
         row.update(vals)
@@ -178,6 +182,35 @@ class Tests(unittest.TestCase):
         item = dict(seller(), supplier=62, name=OPTIMA, vat='ES789')
         item['vals'].update(min_qty=minimum, price=price)
         return item
+
+    def test_spanish_template_duplicate_guard_with_english_text(self):
+        self.d.update(name='Spotlight', lookup_name='Foco')
+        self.d['values']['name'] = 'Spotlight'
+        self.c.add(e.TEMPLATE, id=38, name='Foco')
+        self.c.add(e.VARIANT, product_tmpl_id=38, default_code=False)
+        with self.assertRaisesRegex(e.Issue, 'mismo nombre'):
+            self.send()
+        self.assertFalse(self.c.ops)
+
+    def test_spanish_relations_and_english_content_remain_separate(self):
+        from unittest.mock import Mock
+        content = Mock(wraps=self.c)
+        self.s = Catalog(self.c, self.t, False, self.links, content_client=content)
+        self.d.update(name='Spotlight', lookup_name='Foco', vendors=[seller()])
+        self.d['values'].update(name='Spotlight', description='Warm')
+        self.d['groups']['product_tag_ids'] = [['Interior']]
+        self.d['relations']['product_brand_id'] = ('product.brand', 'Luz')
+        self.assertEqual(self.send(), 'create')
+        self.assertEqual(self.c.db[e.TEMPLATE][0]['name'], 'Spotlight')
+        self.assertEqual(self.c.db['product.tag'][0]['name'], 'Interior')
+        self.assertEqual(self.c.db['product.brand'][0]['name'], 'Luz')
+        self.assertEqual(self.send(), 'same')
+        self.d['values']['description'] = 'Neutral'
+        self.assertEqual(self.send(), 'update')
+        self.assertEqual([c[0][0] for c in content.create.call_args_list], [e.TEMPLATE, e.SELLER])
+        self.assertEqual(content.write.call_args[0][0], e.TEMPLATE)
+        self.assertTrue(all(c[0][0] == e.SELLER for c in content.find.call_args_list))
+        self.assertTrue(any(c[0][0] == e.TEMPLATE for c in content.one.call_args_list))
 
     def test_optima_exact_destination_host(self):
         domain = DEFAULT_OPTIMA_EXCLUDED_DOMAIN

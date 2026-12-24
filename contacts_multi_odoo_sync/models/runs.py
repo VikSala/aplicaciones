@@ -1,7 +1,7 @@
 import time
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
-from ..engine import PARTNER, error_text, Issue
+from ..engine import NAME_LANG, PARTNER, error_text, Issue
 from .transfer import Transfer
 
 MODES = [('single', 'Solo el contacto abierto'),
@@ -224,7 +224,7 @@ class Job(models.Model):
         if not run.user_id.active or run.company_id not in run.user_id.company_ids:
             raise AccessError('Usuario inactivo o compañía no autorizada.')
         local = self.env[PARTNER].with_user(run.user_id).with_context(
-            {}, active_test=False, allowed_company_ids=[run.company_id.id], lang=run.user_id.lang)
+            {}, active_test=False, allowed_company_ids=[run.company_id.id], lang=NAME_LANG)
         if not local._ocos_authorized():
             raise Issue('El solicitante carece de permisos de creación y edición.')
         return local

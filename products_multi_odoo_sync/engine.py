@@ -1,4 +1,6 @@
 """Portable XML-RPC adapter and reconciliation rules. No imports from Odoo."""
+from copy import copy
+from functools import cached_property
 from datetime import date, datetime
 import re
 import math
@@ -11,6 +13,19 @@ from urllib.parse import urlsplit
 
 class Issue(Exception):
     """Only locally defined messages without credentials or customer values."""
+
+
+NAME_LANG = 'es_ES'
+
+
+def name_client(client, env):
+    # Set the lookup language once per connection, before matching or writing.
+    active = [('active', '=', True), ('code', '=', NAME_LANG)]
+    if not env['res.lang'].search(active, limit=1):
+        raise Issue('Active el español (es_ES) en origen.')
+    if not client.find('res.lang', active, ['code'], limit=1):
+        raise Issue('Active el español (es_ES) en destino.')
+    return client.with_language(NAME_LANG)
 
 
 def endpoint(url):
@@ -98,8 +113,20 @@ class Client:
             raise Issue('La compañía de destino no está autorizada para el usuario técnico.')
         self.company = company or user['company_id'][0]
         self.ctx['allowed_company_ids'] = [self.company]
-        currency = self.one('res.company', self.company, ['currency_id'])['currency_id'][0]
-        self.currency = self.one('res.currency', currency, ['name'])['name']
+
+    @cached_property
+    def currency(self):
+        # Resolve the code after the language check on the catalogue connection.
+        client = self if self.ctx.get('lang') == NAME_LANG else self.with_language(NAME_LANG)
+        currency = client.one('res.company', self.company, ['currency_id'])['currency_id'][0]
+        return client.one('res.currency', currency, ['name'])['name']
+
+    def with_language(self, code):
+        """Share authentication, never change the language for unrelated requests."""
+        scoped = copy(self)
+        scoped.ctx = dict(self.ctx, lang=code)
+        scoped.cache = {}
+        return scoped
 
     def call(self, model, method, args, **kwargs):
         try:

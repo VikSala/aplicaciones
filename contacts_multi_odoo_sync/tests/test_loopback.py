@@ -15,6 +15,40 @@ class Handler(SimpleXMLRPCRequestHandler):
 
 
 class TestLoopback(unittest.TestCase):
+    def test_spanish_name_queries_are_independent_of_login(self):
+        from unittest.mock import Mock
+        client = e.Client.__new__(e.Client)
+        client.db, client.uid, client.password = 'demo', 8, 'test'
+        client.ctx = {'lang': 'en_US', 'allowed_company_ids': [4]}
+        client.cache = {'test': 'English'}
+        client.api = Mock()
+        client.api.execute_kw.return_value = [{'id': 12, 'code': 'es_ES'}]
+        env = {'res.lang': Mock()}
+        names = e.name_client(client, env)
+        for model in ('res.partner', 'account.payment.term', 'account.fiscal.position', 'product.pricelist', 'res.partner.category'):
+            names.find(model, [('name', '=', 'Prueba')], ['id'])
+            context = client.api.execute_kw.call_args[0][-1]['context']
+            self.assertEqual(context, {'lang': 'es_ES', 'allowed_company_ids': [4]})
+        self.assertFalse(names.cache)
+        self.assertEqual(client.ctx['lang'], 'en_US')
+        self.assertEqual(names.with_language('fr_FR').ctx['lang'], 'fr_FR')
+        self.assertEqual(names.ctx['lang'], 'es_ES')
+
+    def test_missing_spanish_stops_before_writing(self):
+        from unittest.mock import Mock
+        client, lang = Mock(), Mock()
+        lang.search.return_value = False
+        with self.assertRaisesRegex(e.Issue, 'en origen'):
+            e.name_client(client, {'res.lang': lang})
+        client.find.assert_not_called()
+        lang.search.return_value = True
+        client.find.return_value = []
+        with self.assertRaisesRegex(e.Issue, 'en destino'):
+            e.name_client(client, {'res.lang': lang})
+        client.with_language.assert_not_called()
+        client.create.assert_not_called()
+        client.write.assert_not_called()
+
     def test_allowed(self):
         for url in ('http://localhost:8070', 'http://127.0.0.1:8069', 'http://[::1]:8071', 'https://example.invalid'):
             self.assertEqual(e.endpoint(url + '/'), url)
@@ -62,6 +96,31 @@ class TestLoopback(unittest.TestCase):
                 self.assertEqual(hosts[0], ('192.0.2.20:8069', '/xmlrpc/2/common'))
                 self.assertEqual(hosts[1:], [('192.0.2.20:8069', '/xmlrpc/2/object')] * len(calls))
                 self.assertEqual(calls.count('write'), 1)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_fiscal_language_is_scoped_to_one_lookup(self):
+        seen = []
+
+        def execute(db, uid, password, model, method, args, kwargs):
+            if model == 'res.users':
+                return [{'company_id': [2, 'Demo'], 'company_ids': [2]}]
+            if model == 'res.company':
+                return [{'partner_id': [4, 'Demo']}]
+            seen.append((model, kwargs['context'].get('lang'), kwargs['context']['allowed_company_ids']))
+            return [{'id': 87}]
+
+        with SimpleXMLRPCServer(('127.0.0.1', 0), requestHandler=Handler, logRequests=False) as server:
+            server.register_function(lambda *args: 8, 'authenticate')
+            server.register_function(execute, 'execute_kw')
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = e.Client('http://127.0.0.1:%s' % server.server_address[1], 'test', 'sync', 'test', 2)
+                client.with_language('es_ES').find('account.fiscal.position', [], ['id'])
+                client.find(e.PARTNER, [], ['id'])
+                self.assertEqual(seen, [('account.fiscal.position', 'es_ES', [2]), (e.PARTNER, None, [2])])
             finally:
                 server.shutdown()
                 thread.join()

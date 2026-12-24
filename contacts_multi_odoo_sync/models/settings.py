@@ -1,7 +1,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
 from ..daily_schedule import clock_minutes, next_daily
-from ..engine import Client, Issue, endpoint, error_text, guard, IDENTITY, PARTNER
+from ..engine import name_client, Client, Issue, endpoint, error_text, guard, IDENTITY, PARTNER
 
 ADMIN = 'base.group_system'
 
@@ -195,7 +195,7 @@ class Target(models.Model):
         client = Client(self.url, self.db, self.login, self._credential().secret, self.remote_company)
         if 'ocos_can_sync' in client.fields(PARTNER):
             raise Issue('El destino también tiene el módulo de origen. Compruebe que no es la misma base.')
-        return client
+        return name_client(client, self.env)
 
     def action_test(self):
         admin(self.env)
@@ -236,7 +236,7 @@ class Bind(models.TransientModel):
     target_id = fields.Many2one('ocos.target', required=True, string='Destino')
     partner_id = fields.Many2one(PARTNER, required=True, string='Contacto local')
     remote_id = fields.Integer('ID remoto', required=True)
-    expected_name = fields.Char('Nombre exacto en destino', required=True)
+    expected_name = fields.Char('Nombre exacto en español en destino', required=True)
     replace_link = fields.Boolean('Sustituir el vínculo anterior tras revisar ambas fichas')
 
     def action_link(self):
@@ -250,7 +250,7 @@ class Bind(models.TransientModel):
             client = self.target_id._client()
             row = guard(client, client.one(PARTNER, self.remote_id, IDENTITY))
             if row['name'] != self.expected_name:
-                raise Issue('El nombre remoto no coincide.')
+                raise Issue('El nombre en español del destino no coincide.')
         except Exception as exc:
             raise UserError(error_text(exc)) from None
         links = self.env['ocos.link'].sudo()

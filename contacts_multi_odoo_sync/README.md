@@ -1,8 +1,24 @@
 # Actualizar Odoos: Contactos
 
-Módulo para Odoo 18 Community · 18.0.1.0.11 · LGPL-3
+Módulo para Odoo 18 Community · 18.0.1.0.15 · LGPL-3
 
 Distribuye los cambios de una compañía de origen a una o varias bases Odoo 18 mediante XML-RPC. Se instala **solo en el servidor de origen**. Los destinos usan la API estándar y no necesitan campos adicionales. Cada conexión tiene sus propios vínculos y pendientes. El ordenador desde el que se pulsa el botón se puede apagar una vez encolado el trabajo.
+
+## Coincidencias en español
+
+Active **Español (España)** en ambas bases. La conexión comprueba que esté disponible antes de escribir. Las búsquedas de contactos, empresas, condiciones de pago de cliente y proveedor, tarifas y monedas, etiquetas y etiquetas superiores y posiciones fiscales usan `es_ES`. Al vincular manualmente, indique el nombre que muestra el destino en español. El idioma preferido de cada contacto se conserva.
+
+## Posición fiscal del contacto
+
+Esta edición parte de la versión 18.0.1.0.14. Conserva los permisos originales y el filtro **Autores** también para el envío individual. Deje **Autores** vacío si quiere incluir los cambios de todos los usuarios. No precisa configurar una nueva opción.
+
+Para resolver `property_account_position_id`, se compara el nombre exacto de la posición fiscal que Odoo muestra en español de España (`es_ES`) en origen y destino, con independencia del idioma de ambos usuarios. El módulo no busca en inglés ni en otros idiomas. Compruebe que el español esté activo y que el nombre en español figure correctamente en ambas bases.
+
+Se acepta un único registro activo con ese nombre en la compañía de destino o compartido. Si falta el idioma, no hay coincidencia o hay varias, el historial lo indica. No se crean posiciones fiscales ni se copian los ID de origen.
+
+Si no se encuentra equivalencia, el campo se omite y el historial identifica la incidencia. En una modificación se conserva la posición de destino. En un alta se deja que el destino aplique sus valores predeterminados. La lista de campos enviados en el detalle no representa errores adicionales.
+
+Si la ficha ya se creó, conserve el contacto remoto y su vínculo. Revise la posición fiscal del contacto de origen y compruebe su equivalente en la compañía de destino. Tras corregir la causa, abra el contacto en origen, elija **Solo el contacto abierto** y marque únicamente el destino afectado. El módulo comprobará la identidad del vínculo antes de actualizar la ficha existente. La sincronización vuelve a comparar todos los campos gestionados del contacto.
 
 ## Asistente de sincronización
 
@@ -86,7 +102,7 @@ Para producción, deshabilite la conexión de ensayo y cree otra con la URL HTTP
 
 En **Contactos → Configuración → Ajustes**, los usuarios del grupo Ajustes pueden añadir tantos destinos como necesiten. El contador muestra los habilitados. Para varias compañías configure por separado y evite enviar la misma ficha compartida al mismo destino desde dos orígenes.
 
-- **Autores** vacío incluye a todos. Si se seleccionan usuarios, se toma el autor del último cambio pendiente de la ficha o de sus cuentas. Sin eventos se usa el último editor del contacto. El filtro se aplica también a una ficha y al envío completo. El autor y la persona que pulsa el botón pueden ser distintos.
+- **Autores** vacío incluye a todos. Si se seleccionan usuarios, se toma el autor del último cambio pendiente de la ficha o de sus cuentas. Sin eventos se usa el último editor del contacto. El filtro se aplica tanto a la ficha abierta como a los cambios pendientes. El autor y la persona que pulsa el botón pueden ser distintos.
 - Para cada destino, indique nombre, URL sin ruta, base, login, contraseña y, si procede, el ID de compañía remoto. Cero utiliza la compañía principal del usuario técnico. Use un ID fijo en destinos multicompañía. Utilice una URL distinta del origen y no cree dos alias del mismo destino. La conexión se hace desde el servidor Odoo de origen.
 - Con HTTPS use un certificado válido y de confianza para ese servidor. La URL, la base y la compañía remota quedan fijas una vez guardadas. Si cambia el servidor, deshabilite la conexión previa y prepare otra. Una conexión deshabilitada sigue acumulando cambios para su reanudación.
 - Cree una cuenta técnica por destino con acceso a las compañías y contactos previstos, incluidas las fichas archivadas. Necesita leer las relaciones empleadas, crear y modificar contactos y, si corresponde, eliminar contactos y administrar cuentas bancarias. El permiso de borrado permite eliminaciones reales. Si falta, se intentará archivar. No se requieren permisos para crear usuarios.
@@ -101,7 +117,7 @@ En **Contactos → Configuración → Ajustes**, los usuarios del grupo Ajustes 
 1. Verifique que las referencias del tipo `ORIGEN_145` de cada destino pertenecen al origen actual. Desmarque la compatibilidad con el script anterior si hay dudas.
 2. En una ficha guardada, pulse **Actualizar Odoos: Contactos**. Mantenga **Solo el contacto abierto**, marque únicamente el destino de ensayo y pulse **Sincronizar**.
 3. Consulte **Contactos → Historial de sincronización**. Las filiales cuya matriz todavía no existe pueden requerir una segunda pasada.
-4. Para una coincidencia dudosa, use **Vincular ficha** en el destino de Ajustes, verifique el ID remoto y escriba su nombre exacto. Sustituir un vínculo reinicia el seguimiento de sus cuentas y no borra el registro anterior.
+4. Para una coincidencia dudosa, use **Vincular ficha** en el destino de Ajustes, verifique el ID remoto y escriba su nombre exacto en español. Sustituir un vínculo reinicia el seguimiento de sus cuentas y no borra el registro anterior.
 5. Verifique un alta, una edición, una segunda ejecución sin cambios y una baja de una ficha de prueba. Repita el procedimiento con cada destino de ensayo.
 6. Para el uso habitual seleccione **Todos los cambios pendientes**. La captura de cambios empieza al configurar cada conexión. Puede enviar individualmente las fichas anteriores sin cambios pendientes.
 

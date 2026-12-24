@@ -1,6 +1,6 @@
 import xmlrpc.client as rpc
 from odoo.exceptions import AccessError
-from ..engine import (PARTNER, IDENTITY, Issue, diff, guard, match, reconcile_banks, remove,
+from ..engine import (NAME_LANG, PARTNER, IDENTITY, Issue, diff, guard, match, reconcile_banks, remove,
                       unique, error_text, push, confirm_deleted_contact)
 
 BASIC = ('name', 'street', 'street2', 'city', 'zip', 'vat', 'function', 'phone', 'mobile',
@@ -50,6 +50,33 @@ class Transfer:
         self.resolved[key] = row['id']
         return row['id']
 
+    def _fiscal_position(self, rec):
+        """Compare only the names displayed in Spanish, irrespective of either user's locale."""
+        model = 'account.fiscal.position'
+        key = (model, rec.id, self.client.company)
+        if key in self.resolved:
+            return self.resolved[key]
+        label = f'Posición fiscal (ID de origen {rec.id}, compañía de destino {self.client.company})'
+        client = self.client
+        if not {'name', 'active', 'company_id'}.issubset(client.fields(model)):
+            raise Issue(f'{label}. Revise el acceso del usuario técnico a nombre, estado y compañía.')
+        name = rec.with_context(lang=NAME_LANG).name
+        if not name or not name.strip():
+            raise Issue(f'{label}. Revise el nombre en español de la posición fiscal de origen.')
+        scope = [('name', '=', name), ('company_id', 'in', [False, self.client.company])]
+        rows = client.find(model, scope + [('active', '=', True)], ['id', 'name'], limit=2)
+        if len(rows) > 1:
+            raise Issue(f'{label}. Hay varias coincidencias activas por nombre en español.')
+        if not rows:
+            if client.find(model, scope + [('active', '=', False)], ['id'], limit=1):
+                raise Issue(f'{label}. Solo se encontró una coincidencia archivada en español.')
+            raise Issue(f'{label}. No hay coincidencia activa por nombre en español. Revise el nombre, '
+                        'la compañía y los permisos de lectura en destino.')
+        if rows[0].get('name') != name:
+            raise Issue(f'{label}. No coincide el nombre en español devuelto por el destino.')
+        self.resolved[key] = rows[0]['id']
+        return self.resolved[key]
+
     def values(self, p, parent, warnings):
         keys = list(BASIC)
         if self.target.images:
@@ -79,6 +106,9 @@ class Transfer:
                 if not rec:
                     vals[key] = False
                     continue
+                if key == 'property_account_position_id':
+                    vals[key] = self._fiscal_position(rec)
+                    continue
                 if key == 'user_id':
                     mapping = self.target.sales_ids.filtered(lambda s: s.user_id.id == rec.id)
                     login = mapping.login if mapping else rec.login
@@ -101,7 +131,10 @@ class Transfer:
                         domain.append(('company_id', 'in', [False, self.client.company]))
                 vals[key] = self.resolve(model, domain, key)
             except (Issue, rpc.Fault, AccessError) as exc:
-                warnings.append('%s: %s' % (key, error_text(exc)))
+                if key == 'property_account_position_id' and isinstance(exc, AccessError):
+                    warnings.append('Posición fiscal · Revise los permisos de lectura del usuario de origen.')
+                else:
+                    warnings.append('%s: %s' % (key, error_text(exc)))
         if 'country_id' not in vals or 'state_id' not in vals:
             vals.pop('state_id', None)
             vals.pop('country_id', None)
