@@ -115,7 +115,8 @@ class Job(models.Model):
         current.update(plan=plan, company=db.company)
         work[self.position] = current
         label = current['label'] + (' (revisado)' if refresh else '')
-        notes = self.notes + f"\n{label} · {sum(len(a['ids']) for a in plan)} registros con cambios."
+        changes = sum(len(a['ids']) for a in plan if not a.get('notice'))
+        notes = self.notes + f"\n{label} · {changes} registros con cambios antes de revisar los avisos."
         if skipped:
             notes += f" Plantillas omitidas por variantes incompatibles ({len(skipped)}) · " + ', '.join(skipped[:15])
         complete = self.position + 1 == len(work)
@@ -155,6 +156,7 @@ class Job(models.Model):
         label = current['label']
         start = time.monotonic()
         index = self.offset
+        notices = current.get('notices', 0)
         step = None
         try:
             if index < len(plan):
@@ -164,18 +166,27 @@ class Job(models.Model):
                 image = self.image.decode('ascii') if self.image else None
                 while index < len(plan) and index - self.offset < 100:
                     step = plan[index]
-                    commercial.apply(db, step, image)
+                    count = commercial.apply(db, step, image)
+                    if step.get('notice'):
+                        notices += count
                     index += 1
                     if time.monotonic() - start > 12:
                         break
         except Exception as exc:
-            where = f" · {step['model']} ID {step['ids'][:5]} · {', '.join(step['values'])}" if step else ''
+            fields_changed = ('out_of_stock_message' if step and step.get('notice')
+                              else ', '.join(step['values']) if step else '')
+            where = f" · {step['model']} ID {step['ids'][:5]} · {fields_changed}" if step else ''
             raise Issue(label + where + ' · ' + reason(exc)) from None
         if index < len(plan):
+            if notices != current.get('notices', 0):
+                work = list(self.work)
+                work[self.position] = dict(current, notices=notices)
+                self.work = work
             self.offset = index
             cfg._status(summary=self.notes + f'\n{label} · Lote {index} de {len(plan)}.')
             return False
-        self.write(dict(position=self.position + 1, offset=0, notes=self.notes + f'\n{label} · Finalizado.'))
+        notes = self.notes + f'\n{label} · Finalizado. Avisos de falta de stock actualizados · {notices}.'
+        self.write(dict(position=self.position + 1, offset=0, notes=notes))
         if self.position == len(self.work):
             cfg._status(state='done', summary=self.notes, result=self.report, result_name='Excel_Base.xlsx')
             return True

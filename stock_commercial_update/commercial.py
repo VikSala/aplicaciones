@@ -1,15 +1,18 @@
 """Plan changes without writing. Both local ORM and remote XML-RPC use the same rules."""
 from collections import defaultdict
+from html import unescape
 import math
 import re
 from .rpc import Issue
-from .messages import MSG_MADRID, MSG_BULGARIA, MSG_PROX, OUT_OF_STOCK_MSG, NOTA_INTERNA
+from .messages import MSG_MADRID, MSG_BULGARIA, MSG_PROX, OUT_OF_STOCK_MSG, NO_STOCK_MSG, NOTA_INTERNA
 from .workbook import sku
 
 P = 'product.product'
 T = 'product.template'
 I = 'product.image'
 ES, BG, LOCAL = 'x_transit_stock_custom', 'x_almacen1_custom', 'x_almacen_local'
+NOTICE_BRAND_ID = 2
+EMPTY_FORMATTING = re.compile(r'</?(?:p|div|span|br|b|i|u|strong|em|font)\b[^>]*>', re.I)
 TITLE = 'PRODUCTO DESCATALOGADO'
 BASIC = ['name', 'allow_out_of_stock_order', 'out_of_stock_message', 'x_icono8']
 EXTRA = ['description', 'available_threshold', 'show_availability']
@@ -141,21 +144,66 @@ def build_plan(variants, templates, vtac, result, stock_fields):
     return plan, warnings
 
 
+def replaceable_message(value):
+    if not value:
+        return True
+    # Ignore empty editor markup, but keep non-text content such as an image.
+    text = ' '.join(unescape(EMPTY_FORMATTING.sub('', value)).split())
+    return not text or 'haga ya su pedido' in text.casefold()
+
+
+def notice_candidate(row):
+    return (row['active'] and rel(row['product_brand_id']) == NOTICE_BRAND_ID
+            and replaceable_message(row['out_of_stock_message']))
+
+
+def apply_notice(db, ids, variant_fields):
+    """Check final, per-company values, including changes made since preparation."""
+    domain = db.scope() + [('id', 'in', ids), ('active', '=', True),
+                           ('product_brand_id', '=', NOTICE_BRAND_ID)]
+    shared = [k for k in (LOCAL, BG, ES) if k not in variant_fields]
+    keys = ['qty_available'] + shared
+    fields = ['active', 'product_brand_id', 'out_of_stock_message'] + keys
+    eligible = {r['id'] for r in db.find(T, domain, fields)
+                if r['id'] in ids and notice_candidate(r) and all(r[k] == 0 for k in keys)}
+    if eligible and variant_fields:
+        # A template message is shared. A single stocked variant vetoes it.
+        domain = db.scope() + [('product_tmpl_id', 'in', sorted(eligible)), ('active', '=', True)]
+        seen = set()
+        for row in db.find(P, domain, ['product_tmpl_id'] + variant_fields):
+            tid = rel(row['product_tmpl_id'])
+            seen.add(tid)
+            if any(row[k] != 0 for k in variant_fields):
+                eligible.discard(tid)
+        eligible.intersection_update(seen)
+    if eligible:
+        db.write(T, sorted(eligible), {'out_of_stock_message': NO_STOCK_MSG})
+    return len(eligible)
+
+
 def prepare(db, result):
     fields = [LOCAL, ES, BG]
     meta_t = db.fields(T)
     owners = {key: T if key in meta_t else P for key in fields}
     db.require(P, ['default_code', 'product_tmpl_id', 'active'] + [k for k in fields if owners[k] == P])
-    db.require(T, BASIC + EXTRA + ['product_brand_id'])
+    db.require(T, BASIC + EXTRA + ['product_brand_id', 'qty_available'])
     variants = db.find(P, db.scope(), ['default_code', 'product_tmpl_id', 'active'] +
                        [key for key in fields if owners[key] == P])
-    template_fields = ['active'] + [key for key in fields if owners[key] == T]
+    template_fields = ['active', 'product_brand_id'] + [key for key in fields if owners[key] == T]
     template_fields += BASIC
     templates = {row['id']: row for row in db.find(T, db.scope(), template_fields)}
     vtac = {row['id'] for row in db.find(T, db.scope() + [('product_brand_id.name', '=', 'V-Tac')], ['id'])}
     plan, warnings = build_plan(variants, templates, vtac, result, owners)
     if any(item['icon'] for item in plan):
         db.require(I, ['product_tmpl_id', 'sequence', 'name', 'image_1920'])
+    # These checks must follow every normal stock, arrival and discontinuation write.
+    skipped = set(warnings)
+    candidates = [tid for tid, row in templates.items()
+                  if str(tid) not in skipped and notice_candidate(row)]
+    variant_fields = [key for key in fields if owners[key] == P]
+    for ids in chunks(candidates, 250):
+        plan.append(dict(model=T, ids=ids, icon=False, values={}, notice=True,
+                         variant_fields=variant_fields))
     return plan, warnings
 
 
@@ -180,6 +228,8 @@ def ensure_gallery(db, ids, image):
 
 def apply(db, action, image):
     model, ids = action['model'], action['ids']
+    if action.get('notice'):
+        return apply_notice(db, ids, action['variant_fields'])
     vals = dict(action['values'])
     if action['icon']:
         if not image:

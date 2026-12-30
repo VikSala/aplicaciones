@@ -312,7 +312,7 @@ class Connection(models.Model):
             db.require(P, ['qty_available', 'default_code'])
             db.find(P, db.scope() + [('id', '=', 0)], ['id'])
             if self.role == 'target':
-                db.require(T, BASIC + EXTRA + ['product_brand_id'])
+                db.require(T, BASIC + EXTRA + ['product_brand_id', 'qty_available'])
                 db.require(P, [LOCAL, ES, BG])
         except Exception as exc:
             raise UserError(reason(exc)) from None

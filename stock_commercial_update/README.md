@@ -1,6 +1,6 @@
 # Actualizar Información Comercial
 
-**Odoo 18 Community · 18.0.1.0.4**
+**Odoo 18 Community · 18.0.1.0.6**
 
 Instale `stock_commercial_update` solo en el servidor desde el que se inicia el proceso. La compañía activa conserva sus propios Excel y conexiones. En **Inventario → Configuración → Actualizar Información Comercial** puede pulsar **Actualizar** o programar una actualización diaria.
 
@@ -63,6 +63,12 @@ Una referencia sin correspondencia en OSE conserva su Stock Alicante en destino.
 **Stock local por referencia = existencias de OSE + existencias de Odoo 16.** Cuando se omite Odoo 16, solo se usa OSE. Una referencia individual ausente en Odoo 16 aporta cero. La lectura de OSE se mantiene sin cambios. En Odoo 16 se descartan los productos archivados y las cantidades nulas, cero o negativas antes de detectar duplicados. Si quedan dos variantes activas con stock positivo para la misma referencia, se solicita revisión. La compañía remota 0 elige la principal del usuario técnico.
 
 Indique URL base sin ruta, base de datos, login y contraseña. Se admite HTTP o HTTPS, IP, dominio o nombre de servicio Docker. HTTP transmite la contraseña y los datos sin cifrar. Use HTTPS o un túnel cifrado en Internet. Un cambio de URL, base o login requiere introducir la contraseña de nuevo. Vaciar la URL elimina la contraseña almacenada. Las credenciales se guardan en una tabla privada de la base de origen sin cifrado en reposo. Proteja la base y sus copias. El paquete no contiene credenciales del script.
+
+## Aviso de falta de stock para la marca 2
+
+Al final de cada actualización manual o diaria, OSE y cada destino revisan sus propias plantillas activas de la marca con ID **2** en esa base. Verifique que el ID corresponde a la marca deseada en cada Odoo. Se respetan la compañía, los permisos y las exclusiones por variantes incompatibles. Odoo 16 sigue siendo de solo lectura.
+
+Se vuelven a leer las cantidades guardadas. Deben valer exactamente cero `qty_available`, `x_almacen_local`, `x_almacen1_custom` y `x_transit_stock_custom`. Si un campo comercial pertenece a las variantes, debe ser cero en todas las variantes activas. La regla solo escribe `out_of_stock_message` en español si está vacío (incluido el HTML vacío del editor) o contiene «Haga ya su pedido» sin distinguir mayúsculas. Se mantienen los mensajes de próxima llegada, los de descatalogado y otros textos personalizados que no cumplan ese criterio. El resumen indica cuántas plantillas recibieron el aviso.
 
 ## Qué se modifica
 

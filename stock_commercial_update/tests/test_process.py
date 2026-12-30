@@ -49,6 +49,7 @@ def local():
 
 def template(code, **values):
     return dict(dict(name='[VD-1] Foco ' + code, active=True, x_icono8=False,
+                     product_brand_id=False, qty_available=0,
                      out_of_stock_message=False, allow_out_of_stock_order=True,
                      x_almacen_local=0, x_transit_stock_custom=0, x_almacen1_custom=0), **values)
 
@@ -381,6 +382,134 @@ class Demo:
 
     def create_images(self, data):
         self.images.extend([dict(item, id=100+i) for i,item in enumerate(data)])
+
+
+
+class TestStockNotice(unittest.TestCase):
+    def setUp(self):
+        self.db = Demo()
+        self.row = self.db.templates[0]
+        self.row.update(product_brand_id=[2, 'Marca'], name='Foco',
+                        out_of_stock_message=c.MSG_MADRID)
+        self.db.write = Mock(wraps=self.db.write)
+        self.result = dict(stock={'4': (0, 0, '')}, local={'4': 0}, prefixes={}, upcoming=set())
+
+    def run_plan(self):
+        plan, skipped = c.prepare(self.db, self.result)
+        self.assertFalse(skipped)
+        for action in json.loads(json.dumps(plan)):
+            c.apply(self.db, action, None)
+
+    def test_exact_message_and_only_one_field(self):
+        before = dict(self.row)
+        self.run_plan()
+        self.db.write.assert_called_once_with(c.T, [1], {'out_of_stock_message': c.NO_STOCK_MSG})
+        self.assertEqual(self.row, dict(before, out_of_stock_message=c.NO_STOCK_MSG))
+        for text in ('ACTUALMENTE NO HAY STOCK DISPONIBLE.',
+                     'Comuníquese con nosotros para ofrecerle un producto similar con stock inmediato.',
+                     'Contacto:', 'mailto:comercial@optimaluz.com', 'WhatsApp / Telegram / Móvil: (+34) 610 139 920',
+                     'Teléfono: (+34) 966 116 649'):
+            self.assertIn(text, c.NO_STOCK_MSG)
+        self.assertNotIn('DESCATALOGADO', c.NO_STOCK_MSG)
+        self.run_plan()
+        self.assertEqual(self.db.write.call_count, 1)
+
+    def test_empty_or_contains_text(self):
+        for message in (False, None, '', '  ', '<p><br></p>', '<div><p>&nbsp;</p></div>',
+                        'Antes HAGA YA SU PEDIDO después', c.MSG_BULGARIA,
+                        '<p>Haga ya su <b>pedido</b> aquí</p>'):
+            with self.subTest(message=message):
+                self.row.update(out_of_stock_message=message)
+                self.run_plan()
+                self.assertEqual(self.row['out_of_stock_message'], c.NO_STOCK_MSG)
+
+    def test_other_messages_excluded(self):
+        for value in (c.MSG_PROX, c.OUT_OF_STOCK_MSG, c.NO_STOCK_MSG, 'Haga ya su reserva',
+                      '<p>Pregunte por disponibilidad.</p>', '<img src="/web/content/99"/>'):
+            with self.subTest(value=value):
+                self.row.update(out_of_stock_message=value)
+                self.run_plan()
+                self.assertEqual(self.row['out_of_stock_message'], value)
+        self.db.write.assert_not_called()
+
+    def test_each_of_four_fields_must_equal_zero(self):
+        for key in ('qty_available', c.LOCAL, c.BG, c.ES):
+            for value in (-1, 0.001, 3, None):
+                with self.subTest(key=key, value=value):
+                    self.row[key] = value
+                    self.assertEqual(c.apply_notice(self.db, [1], []), 0)
+                    self.row[key] = 0
+        self.db.write.assert_not_called()
+
+    def test_identity_state_and_changes_between_batches(self):
+        for change in (dict(product_brand_id=[9, 'Marca']), dict(product_brand_id=False),
+                       dict(active=False), dict(out_of_stock_message='Actualizado manualmente'),
+                       dict(qty_available=1), {c.LOCAL: 2}):
+            with self.subTest(change=change):
+                plan, _ = c.prepare(self.db, self.result)
+                self.assertEqual(len(plan), 1)
+                original = self.row.copy()
+                self.row.update(change)
+                self.assertEqual(c.apply(self.db, plan[0], None), 0)
+                self.row.update(original)
+        self.db.write.assert_not_called()
+
+    def test_check_new_stock_after_existing_updates(self):
+        self.row.update({c.LOCAL: 12, c.ES: 7, c.BG: 4})
+        self.run_plan()
+        self.assertEqual(self.row['out_of_stock_message'], c.NO_STOCK_MSG)
+        self.assertEqual(self.db.write.call_count, 2)
+        self.assertEqual(self.db.write.call_args.args[2], {'out_of_stock_message': c.NO_STOCK_MSG})
+        self.result['local']['4'] = 1
+        self.row['out_of_stock_message'] = False
+        self.run_plan()
+        self.assertFalse(self.row['out_of_stock_message'])
+
+    def test_upcoming_and_supplier_stock_precedence(self):
+        self.result['upcoming'].add('4')
+        self.run_plan()
+        self.assertEqual(self.row['out_of_stock_message'], c.MSG_PROX)
+        for madrid, bulgaria, expected in ((2, 0, c.MSG_MADRID), (0, 2, c.MSG_BULGARIA)):
+            self.row['out_of_stock_message'] = False
+            self.result['stock']['4'] = (madrid, bulgaria, '')
+            self.run_plan()
+            self.assertEqual(self.row['out_of_stock_message'], expected)
+
+    def test_variant_field_requires_all_quantities_zero(self):
+        self.db.variants.append(variant('5', 12))
+        for row in self.db.variants:
+            row[c.ES] = 0
+        self.db.variants[1][c.ES] = 4
+        self.assertEqual(c.apply_notice(self.db, [1], [c.ES]), 0)
+        self.db.write.assert_not_called()
+        self.db.variants[1][c.ES] = 0
+        self.assertEqual(c.apply_notice(self.db, [1], [c.ES]), 1)
+        self.db.write.assert_called_once_with(c.T, [1], {'out_of_stock_message': c.NO_STOCK_MSG})
+
+    def test_skip_conflicting_variants(self):
+        self.db.variants.append(variant('5', 12))
+        self.result['stock']['5'] = (1, 1, '')
+        self.assertEqual(c.prepare(self.db, self.result), ([], ['1']))
+
+    def test_other_brand_archived_and_not_in_excel(self):
+        for tid, brand, active in ((2, 3, True), (3, 2, False), (4, 2, True)):
+            self.db.templates.append(template(str(tid), id=tid, active=active, product_brand_id=brand))
+            self.db.variants.append(variant(str(tid + 10), 30 + tid, tid))
+        self.run_plan()
+        self.db.write.assert_called_once_with(c.T, [1, 4], {'out_of_stock_message': c.NO_STOCK_MSG})
+
+    def test_remote_context_and_company(self):
+        client = Mock(company=8, ctx={'lang':'en_US'})
+        db = backend.Backend(client=client)
+        client.call.side_effect = [[self.row], [], True]
+        self.assertEqual(c.apply_notice(db, [1], []), 1)
+        self.assertEqual(client.ctx['lang'], 'es_ES')
+        domain = client.call.call_args_list[0].args[2][0]
+        for term in (('company_id','in',[False, 8]), ('active','=',True),
+                     ('product_brand_id','=',2), ('id','in',[1])):
+            self.assertIn(term, domain)
+        self.assertEqual(client.call.call_args.args,
+                         (c.T,'write',[[1], {'out_of_stock_message': c.NO_STOCK_MSG}]))
 
 
 if __name__ == '__main__':

@@ -104,6 +104,44 @@ class Workflow(unittest.TestCase):
         self.db = self.job.backends
         self.config = self.job.config_id
 
+    def test_message_uses_each_database_stock_and_excludes_legacy(self):
+        for cid, role in [(2,'legacy'), (3,'target'), (4,'target')]:
+            self.config.add(role, cid)
+        for db in self.db.values():
+            db.variants[0]['default_code'] = '7'
+            db.templates[0].update(name='Foco', product_brand_id=[2, 'Marca'],
+                                   out_of_stock_message=c.MSG_BULGARIA)
+        self.db[3].templates[0]['qty_available'] = 2
+        self.job.prepare_all()
+        self.job.apply_all()
+        for cid in (0,4):
+            self.assertEqual(self.db[cid].templates[0]['out_of_stock_message'], c.NO_STOCK_MSG)
+        self.assertEqual(self.db[3].templates[0]['out_of_stock_message'], c.MSG_BULGARIA)
+        self.db[2].write.assert_not_called()
+        self.assertEqual(self.config.summary.count('Avisos de falta de stock actualizados · 1.'), 2)
+
+    def test_notice_keeps_vz_message(self):
+        self.db[0].variants[0]['default_code'] = '4'
+        self.db[0].templates[0].update(product_brand_id=[2, 'Marca'])
+        self.job.prepare_all()
+        self.job.apply_all()
+        self.assertEqual(self.db[0].templates[0]['out_of_stock_message'], c.OUT_OF_STOCK_MSG)
+
+    def test_notice_batches_resume_and_keep_count(self):
+        db = self.db[0]
+        db.variants[0]['default_code'] = '7'
+        db.templates[0].update(product_brand_id=2, name='Luz')
+        db.templates.extend(dict(db.templates[0], id=i) for i in range(2, 252))
+        self.job.prepare_all()
+        self.assertEqual([len(a['ids']) for a in self.job.work[0]['plan']], [250,1])
+        with patch('mock_ocu.models.job.time.monotonic', side_effect=[0, 13]):
+            self.assertFalse(self.job._apply(self.config))
+        self.assertEqual(self.job.offset, 1)
+        self.assertEqual(self.job.work[0]['notices'], 250)
+        self.job.apply_all()
+        self.assertIn('Avisos de falta de stock actualizados · 251.', self.config.summary)
+        self.assertTrue(all(t['out_of_stock_message']==c.NO_STOCK_MSG for t in db.templates))
+
     def test_local_ose_16_two_targets(self):
         for i,role in enumerate(('legacy','target','target'), 2):
             self.config.add(role, i)
